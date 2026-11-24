@@ -1,0 +1,86 @@
+# Amazfit Bip 6 — Bike Navigation Experiments
+
+Eksperimen navigasi sepeda untuk **Amazfit Bip 6** (Zepp OS 5 / API_LEVEL 4.2, 390×450),
+dibangun dengan [Zeus CLI](https://docs.zepp.com/docs/guides/tools/cli/).
+
+Tujuan: peta + panah belokan di pergelangan tangan, rute dikirim dari HP,
+tetap jalan saat layar mati, tanpa menguras baterai HP.
+
+## Isi repo
+
+| Folder | Tipe | Status |
+|---|---|---|
+| `hello-bip6/` | Mini app biasa | Smoke test: render, CANVAS, GPS, vibrator, screen-on |
+| `bip6-workout-ext/` | Workout Extension | Extension untuk Outdoor Cycling: panah, GPS, satelit, `getSportData()` |
+
+## Temuan penting
+
+1. **Mini app biasa tidak cocok untuk navigasi.** Zepp OS mematikan mini app
+   ±10 detik setelah layar mati. `setPageBrightTime` + `pauseDropWristScreenOff`
+   bisa menahan layar, tapi konsumsi baterai jadi tidak masuk akal
+   (~12–20%/jam di Bip 6, 340 mAh).
+
+2. **Workout Extension adalah jalur yang benar.** Extension berjalan di dalam
+   app Workout native, sehingga:
+   - GPS dan screen-off ditangani sistem
+   - pause/resume workout tidak kehilangan progres
+   - UI custom tetap bisa digambar penuh (CANVAS 390×450)
+   - `getSportData()` memberi speed/distance/duration dari sistem
+
+3. **Bip 6 mendukung Workout Extension**, meskipun daftar perangkat di
+   dokumentasi resmi belum diperbarui. Manual Bip 6 menyebut
+   *"Up to 4 pages of workout extensions can be added"*.
+
+4. **Setup Wajib untuk Bip 6** (kalau tidak, app blank / tidak jalan):
+   - `runtime.apiVersion` = `4.2.0`
+   - `shared/device-polyfill.js` di-import di baris pertama `app.js`
+   - permission `data:os.device.info` untuk `getDeviceInfo()`
+
+## Development
+
+```bash
+# install zeus CLI
+npm i -g @zeppos/zeus-cli
+
+# mini app
+cd hello-bip6
+zeus build -t 390x450-amazfit-bip-6
+zeus preview -t 390x450-amazfit-bip-6
+
+# workout extension
+cd ../bip6-workout-ext
+zeus build -t "Amazfit Bip 6"
+zeus preview -t "Amazfit Bip 6"
+```
+
+Scan QR yang muncul dengan **Zepp app → Developer Mode → Scan**.
+
+### Memasang Workout Extension
+
+Extension tidak muncul di daftar app. Setelah install:
+
+1. Jam → **Workout** → **Outdoor Cycling**
+2. **Settings → More → Data Page → Add Page**
+3. Pilih **BikeNav EXT**
+4. Mulai workout, lalu swipe ke halaman tersebut
+
+## GPS
+
+Bip 6 memakai GPS **single-band**. Untuk fix yang cepat:
+
+- Sync AGPS lewat Zepp app (data kedaluwarsa setelah 7 hari)
+- Tunggu status bar workout berubah **merah → hijau** sebelum mulai
+- Lakukan di area terbuka, bukan di bawah overhang / gedung
+
+## Roadmap
+
+- [x] Mini app smoke test (render, CANVAS, GPS, vibrator)
+- [x] Workout Extension berjalan di Bip 6
+- [ ] Diagnostik GPS lengkap (AGPS age, CN0, mode)
+- [ ] Kirim rute dari HP (Gmaps share → OSRM bike route)
+- [ ] Peta mini + map-matching + getar sebelum belokan
+- [ ] Dynamic reroute
+
+## Lisensi
+
+MIT

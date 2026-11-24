@@ -1,0 +1,17 @@
+# dependencies
+node_modules/
+
+# zeus build output
+dist/
+*.zab
+*.zpk
+
+# generated preview QR codes (contain ephemeral download tokens)
+bip6-install-qr.png
+bip6-ext-qr.png
+
+# editor / OS
+.idea/
+.vscode/
+.DS_Store
+*.log
