@@ -1,0 +1,82 @@
+{
+  "configVersion": "v3",
+  "app": {
+    "appId": 20002,
+    "appName": "BikeNav EXT",
+    "appType": "app",
+    "extType": "workout",
+    "version": {
+      "code": 1,
+      "name": "1.0.0"
+    },
+    "icon": "icon.png",
+    "vender": "local",
+    "description": "Bike navigation workout extension test"
+  },
+  "permissions": [
+    "data:user.hd.workout",
+    "device:os.geolocation"
+  ],
+  "runtime": {
+    "apiVersion": {
+      "compatible": "4.2.0",
+      "target": "4.2.0",
+      "minVersion": "3.6"
+    }
+  },
+  "targets": {
+    "common": {
+      "module": {
+        "data-widget": {
+          "widgets": [
+            {
+              "path": "data-widget/common/index",
+              "name": "BikeNav EXT",
+              "icon": "icon.png",
+              "window": {
+                "isPinned": 1
+              },
+              "runtime": {
+                "ability": [
+                  {
+                    "type": 1,
+                    "subType": [4, 47, 125]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "platforms": [
+        {
+          "st": "s",
+          "dw": 390
+        }
+      ],
+      "designWidth": 390
+    }
+  },
+  "i18n": {
+    "en-US": {
+      "data-widget": {
+        "widgets": [
+          {
+            "name": "BikeNav EXT"
+          }
+        ]
+      }
+    },
+    "id-ID": {
+      "data-widget": {
+        "widgets": [
+          {
+            "name": "BikeNav EXT"
+          }
+        ]
+      }
+    }
+  },
+  "defaultLanguage": "en-US",
+  "debug": true
+}
