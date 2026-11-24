@@ -1,0 +1,183 @@
+{
+  "configVersion": "v2",
+  "app": {
+    "appId": 20000,
+    "appName": "BikeNav Test",
+    "appType": "app",
+    "version": {
+      "code": 6,
+      "name": "1.0.6"
+    },
+    "icon": "icon.png",
+    "vender": "zepp",
+    "description": "Bip 6 smoke test: keep screen on, GNSS info"
+  },
+  "permissions": [
+    "data:os.device.info",
+    "device:os.geolocation"
+  ],
+  "runtime": {
+    "apiVersion": {
+      "compatible": "4.2.0",
+      "target": "4.2.0",
+      "minVersion": "4.2.0"
+    }
+  },
+  "debug": true,
+  "targets": {
+    "390x450-amazfit-gts-3": {
+      "module": {
+        "page": {
+          "pages": [
+            "page/index"
+          ]
+        },
+        "app-side": {
+          "path": "app-side/index"
+        }
+      },
+      "platforms": [
+        {
+          "name": "Zurich",
+          "deviceSource": 224,
+          "chip": "NXP"
+        },
+        {
+          "name": "ZurichW",
+          "deviceSource": 225,
+          "chip": "NXP"
+        }
+      ],
+      "designWidth": 390
+    },
+    "390x450-amazfit-gts-4": {
+      "module": {
+        "page": {
+          "pages": [
+            "page/index"
+          ]
+        },
+        "app-side": {
+          "path": "app-side/index"
+        }
+      },
+      "platforms": [
+        {
+          "name": "Lille",
+          "deviceSource": 7995648,
+          "chip": "NXP"
+        },
+        {
+          "name": "Lillew",
+          "deviceSource": 7995649,
+          "chip": "NXP"
+        }
+      ],
+      "designWidth": 390
+    },
+    "390x450-amazfit-cheetah-square": {
+      "module": {
+        "page": {
+          "pages": [
+            "page/index"
+          ]
+        },
+        "app-side": {
+          "path": "app-side/index"
+        }
+      },
+      "platforms": [
+        {
+          "name": "SwordfishW",
+          "deviceSource": 8257793,
+          "chip": "NXP"
+        }
+      ],
+      "designWidth": 390
+    },
+    "390x450-amazfit-active": {
+      "module": {
+        "page": {
+          "pages": [
+            "page/index"
+          ]
+        },
+        "app-side": {
+          "path": "app-side/index"
+        }
+      },
+      "platforms": [
+        {
+          "name": "Hannover（国内）",
+          "deviceSource": 8323328,
+          "chip": "APOLLO"
+        },
+        {
+          "name": "Hannover（海外版）",
+          "deviceSource": 8323329,
+          "chip": "APOLLO"
+        }
+      ],
+      "designWidth": 390
+    },
+    "390x450-amazfit-gts-4-mini-new": {
+      "module": {
+        "page": {
+          "pages": [
+            "page/index"
+          ]
+        },
+        "app-side": {
+          "path": "app-side/index"
+        }
+      },
+      "platforms": [
+        {
+          "name": "Zurich2W",
+          "deviceSource": 9502977,
+          "chip": "NXP"
+        }
+      ],
+      "designWidth": 390
+    },
+    "390x450-amazfit-bip-6": {
+      "module": {
+        "page": {
+          "pages": [
+            "page/index"
+          ]
+        },
+        "app-side": {
+          "path": "app-side/index"
+        }
+      },
+      "platforms": [
+        {
+          "name": "Pamir",
+          "deviceSource": 9765120,
+          "chip": "ZPS"
+        },
+        {
+          "name": "PamirW",
+          "deviceSource": 9765121,
+          "chip": "ZPS"
+        },
+        {
+          "name": "PamirW64",
+          "deviceSource": 10158337,
+          "chip": "ZPS"
+        }
+      ],
+      "designWidth": 390
+    }
+  },
+  "i18n": {
+    "en-US": {
+      "appName": "BikeNav Test"
+    },
+    "id-ID": {
+      "appName": "BikeNav Test"
+    }
+  },
+  "defaultLanguage": "en-US"
+}
