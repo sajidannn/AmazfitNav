@@ -6,8 +6,8 @@
     "appType": "app",
     "extType": "workout",
     "version": {
-      "code": 1,
-      "name": "1.0.0"
+      "code": 6,
+      "name": "1.4.0"
     },
     "icon": "icon.png",
     "vender": "local",
@@ -46,6 +46,12 @@
               }
             }
           ]
+        },
+        "app-side": {
+          "path": "app-side/index"
+        },
+        "setting": {
+          "path": "setting/index"
         }
       },
       "platforms": [
