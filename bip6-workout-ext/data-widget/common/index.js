@@ -32,6 +32,8 @@ let routeSource = null
 let routePending = false
 let lastRouteAttempt = 0
 let destName = ''
+let latestConfigKey = ''
+let configDirty = false
 let userLat = null
 let userLon = null
 let gpsState = 'idle'
@@ -350,10 +352,15 @@ function requestDest() {
     .then((res) => {
       const d = res && res.result
       destName = (d && d.destQuery) || ''
+      latestConfigKey = (d && d.configKey) || ''
       if (destName) {
         setText(routeLabel, 'Tujuan: ' + destName.slice(0, 34))
       } else {
         setText(routeLabel, 'tujuan belum diset di HP')
+      }
+      if (route && route.configKey && latestConfigKey && route.configKey !== latestConfigKey) {
+        configDirty = true
+        dbg('config stale')
       }
       dbg('dest ok')
     })
@@ -399,6 +406,7 @@ function requestRoute(lat, lon, force, preview) {
       }
 
       const label = (r.dest || destName || 'rute').slice(0, 34)
+      route.configKey = r.configKey || ''
       setText(
         routeLabel,
         (routeSource === 'preview' ? 'PREVIEW | ' : '') +
@@ -470,6 +478,20 @@ function setupMessaging(logger) {
     messageBuilder.on('call', (payload) => {
       try {
         const msg = messageBuilder.buf2Json(payload.payload)
+        if (msg && msg.method === 'CONFIG_CHANGED') {
+          dbg('config changed')
+          configDirty = true
+          requestDest().then(() => {
+            if (!configDirty) return
+            configDirty = false
+            if (userLat !== null) {
+              requestRoute(userLat, userLon, true, false)
+            } else {
+              requestRoute(null, null, true, true)
+            }
+          })
+          return
+        }
         if (msg && msg.method === 'SET_TEXT') {
           dbg('msg ' + (msg.params && msg.params.text ? msg.params.text : '?'))
           vibrate()
@@ -617,6 +639,16 @@ DataWidget({
     if (route) {
       updateNext()
       redraw()
+      requestDest().then(() => {
+        if (route && latestConfigKey && route.configKey !== latestConfigKey) {
+          dbg('config stale on resume')
+          if (userLat !== null) {
+            requestRoute(userLat, userLon, true, false)
+          } else {
+            requestRoute(null, null, true, true)
+          }
+        }
+      })
     } else {
       retryAll()
     }

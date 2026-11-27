@@ -4,11 +4,13 @@ const messageBuilder = new MessageBuilder()
 
 const NOMINATIM = 'https://nominatim.openstreetmap.org/search'
 const OSRM = 'https://routing.openstreetmap.de/routed-bike/route/v1/cycling'
-const UA = 'BikeNavEXT/1.4 (personal Zepp OS project)'
+const UA = 'BikeNavEXT/1.5 (personal Zepp OS project)'
 
 let geocodeCache = { query: '', result: null, ts: 0 }
 let routeCache = { key: '', result: null, ts: 0 }
 let debugLines = []
+let changeTimer = null
+let previewBusy = false
 
 function two(n) {
   return n < 10 ? '0' + n : '' + n
@@ -29,6 +31,10 @@ function dbg(msg) {
     // ignore
   }
   console.log('bikenav-side', msg)
+}
+
+function delay(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
 function withTimeout(promise, ms, label) {
@@ -176,6 +182,112 @@ function mapTurn(type, modifier) {
   return 'S'
 }
 
+function configKey() {
+  return (
+    (settings.settingsStorage.getItem('destQuery') || '') +
+    '|' +
+    (settings.settingsStorage.getItem('originQuery') || '') +
+    '|' +
+    (settings.settingsStorage.getItem('configRevision') || '')
+  )
+}
+
+function staticMapUrl(a, b) {
+  const points = []
+  if (a) points.push(a.lon + ',' + a.lat + ',pm2blm')
+  if (b) points.push(b.lon + ',' + b.lat + ',pm2rdm')
+
+  let center = ''
+  let zoom = 14
+
+  if (a && b) {
+    center = ((a.lon + b.lon) / 2).toFixed(6) + ',' + ((a.lat + b.lat) / 2).toFixed(6)
+    const d = haversine([a.lat, a.lon], [b.lat, b.lon])
+    zoom = d < 1500 ? 15 : d < 4000 ? 14 : d < 10000 ? 13 : 12
+  } else if (a || b) {
+    const p = a || b
+    center = p.lon + ',' + p.lat
+    zoom = 15
+  } else {
+    return ''
+  }
+
+  return (
+    'https://static-maps.yandex.ru/1.x/?lang=en_US&ll=' +
+    center +
+    '&z=' +
+    zoom +
+    '&l=map&size=600,300&pt=' +
+    points.join('~') +
+    '&t=' +
+    Date.now()
+  )
+}
+
+function clearPreview() {
+  try {
+    settings.settingsStorage.setItem('preview', '')
+  } catch (e) {
+    // ignore
+  }
+}
+
+async function refreshPreview() {
+  if (previewBusy) return
+  previewBusy = true
+
+  try {
+    const destQ = settings.settingsStorage.getItem('destQuery') || ''
+    const originQ = settings.settingsStorage.getItem('originQuery') || ''
+
+    if (!destQ) {
+      clearPreview()
+      return
+    }
+
+    const dest = await geocode(destQ)
+    let origin = null
+    if (originQ) {
+      await delay(1100)
+      origin = await geocode(originQ)
+    }
+
+    const url = staticMapUrl(origin, dest)
+    const dist = origin ? Math.round(haversine([origin.lat, origin.lon], [dest.lat, dest.lon])) : -1
+
+    settings.settingsStorage.setItem(
+      'preview',
+      JSON.stringify({ origin, dest, url, dist, updated: Date.now() })
+    )
+    dbg('preview ready')
+  } catch (e) {
+    dbg('preview err ' + (e && e.message ? e.message : e))
+  } finally {
+    previewBusy = false
+  }
+}
+
+function onConfigChanged() {
+  if (changeTimer) clearTimeout(changeTimer)
+
+  changeTimer = setTimeout(() => {
+    changeTimer = null
+    const rev = String(Date.now())
+    settings.settingsStorage.setItem('configRevision', rev)
+    geocodeCache = { query: '', result: null, ts: 0 }
+    routeCache = { key: '', result: null, ts: 0 }
+    dbg('config rev ' + rev)
+
+    try {
+      messageBuilder.call({ method: 'CONFIG_CHANGED', params: { revision: rev } }).catch(() => {})
+    } catch (e) {
+      // ignore
+    }
+
+    refreshPreview()
+  }, 900)
+}
+
 async function computeRoute(originLat, originLon, dest) {
   const key =
     originLat.toFixed(4) +
@@ -238,7 +350,8 @@ async function computeRoute(originLat, originLon, dest) {
     pts,
     steps,
     totalM: Math.round(route.distance || 0),
-    totalS: Math.round(route.duration || 0)
+    totalS: Math.round(route.duration || 0),
+    configKey: configKey()
   }
 
   routeCache = { key, result, ts: now }
@@ -342,7 +455,9 @@ AppSideService({
           data: {
             result: {
               destQuery: settings.settingsStorage.getItem('destQuery') || '',
-              originQuery: settings.settingsStorage.getItem('originQuery') || ''
+              originQuery: settings.settingsStorage.getItem('originQuery') || '',
+              revision: settings.settingsStorage.getItem('configRevision') || '',
+              configKey: configKey()
             }
           }
         })
@@ -355,9 +470,8 @@ AppSideService({
 
     settings.settingsStorage.addListener('change', ({ key, newValue }) => {
       if (key === 'destQuery' || key === 'originQuery') {
-        geocodeCache = { query: '', result: null, ts: 0 }
-        routeCache = { key: '', result: null, ts: 0 }
         dbg(key + ' saved')
+        onConfigChanged()
       }
     })
 

@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <title>BikeNav Map Picker</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <style>
+    html, body { margin: 0; height: 100%; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+    #map { position: absolute; inset: 0; }
+    #top {
+      position: absolute; top: 10px; left: 10px; right: 10px; z-index: 1000;
+      display: flex; gap: 8px; pointer-events: none;
+    }
+    #top button {
+      pointer-events: auto; flex: 1; padding: 12px 8px; border: 0; border-radius: 10px;
+      font-size: 14px; font-weight: 600; color: #fff; background: rgba(30, 41, 59, .88);
+      box-shadow: 0 2px 8px rgba(0,0,0,.25);
+    }
+    #top button.active { background: #1f6feb; }
+    #panel {
+      position: absolute; left: 10px; right: 10px; bottom: 10px; z-index: 1000;
+      background: #0f172a; color: #e2e8f0; border-radius: 14px; padding: 12px;
+      box-shadow: 0 6px 24px rgba(0,0,0,.35);
+    }
+    #coords { font-size: 12px; line-height: 1.5; color: #cbd5e1; white-space: pre-line; }
+    #actions { display: flex; gap: 8px; margin-top: 10px; }
+    #actions button, #actions a {
+      flex: 1; padding: 10px 8px; border: 0; border-radius: 10px; font-size: 13px;
+      font-weight: 600; text-align: center; text-decoration: none; color: #fff;
+      background: #334155; cursor: pointer;
+    }
+    #copy { background: #1f6feb; }
+    #hint { margin-top: 8px; font-size: 11px; color: #94a3b8; }
+    .latlon { color: #7ee787; }
+    .latlon.dest { color: #ff7b72; }
+  </style>
+</head>
+<body>
+  <div id="map"></div>
+
+  <div id="top">
+    <button id="modeStart" class="active">1. Titik awal</button>
+    <button id="modeDest">2. Tujuan</button>
+  </div>
+
+  <div id="panel">
+    <div id="coords">Tap peta untuk memilih titik awal.</div>
+    <div id="actions">
+      <button id="loc">Lokasi saya</button>
+      <button id="copy">Copy</button>
+      <a id="gmaps" href="https://www.google.com/maps" target="_blank" rel="noopener">Gmaps</a>
+    </div>
+    <div id="hint">
+      Copy hasilnya, lalu paste ke Zepp app → BikeNav EXT → "Hasil Map Picker".
+    </div>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script>
+    const params = new URLSearchParams(location.search);
+    const map = L.map('map', { zoomControl: true }).setView([-6.9, 107.7], 13);
+
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19,
+      attribution: '&copy; OpenStreetMap contributors'
+    }).addTo(map);
+
+    let start = null;
+    let dest = null;
+    let mode = 'start';
+    let startMarker = null;
+    let destMarker = null;
+
+    function parseLatLon(text) {
+      if (!text) return null;
+      const m = /^(-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)$/.exec(text.trim());
+      if (!m) return null;
+      return L.latLng(Number(m[1]), Number(m[2]));
+    }
+
+    function fromParam(name) {
+      const v = params.get(name);
+      if (!v) return null;
+      const parts = v.split(',');
+      if (parts.length !== 2) return null;
+      const lat = Number(parts[0]);
+      const lon = Number(parts[1]);
+      if (!isFinite(lat) || !isFinite(lon)) return null;
+      return L.latLng(lat, lon);
+    }
+
+    start = fromParam('start');
+    dest = fromParam('dest');
+
+    function ensureStartMarker() {
+      if (!startMarker) {
+        startMarker = L.marker(start, { draggable: true }).addTo(map);
+        startMarker.on('dragend', () => { start = startMarker.getLatLng(); update(); });
+        startMarker.bindTooltip('Awal');
+      } else {
+        startMarker.setLatLng(start);
+      }
+    }
+
+    function ensureDestMarker() {
+      if (!destMarker) {
+        destMarker = L.marker(dest, { draggable: true }).addTo(map);
+        destMarker.on('dragend', () => { dest = destMarker.getLatLng(); update(); });
+        destMarker.bindTooltip('Tujuan');
+      } else {
+        destMarker.setLatLng(dest);
+      }
+    }
+
+    function fmt(p) {
+      return p.lat.toFixed(6) + ',' + p.lng.toFixed(6);
+    }
+
+    function update() {
+      if (start) ensureStartMarker();
+      if (dest) ensureDestMarker();
+
+      const lines = [];
+      lines.push('Awal : ' + (start ? fmt(start) : '-'));
+      lines.push('Tujuan: ' + (dest ? fmt(dest) : '-'));
+      document.getElementById('coords').textContent = lines.join('\n');
+
+      const g = document.getElementById('gmaps');
+      if (start && dest) {
+        g.href = 'https://www.google.com/maps/dir/?api=1&origin=' + fmt(start) + '&destination=' + fmt(dest) + '&travelmode=bicycling';
+      } else if (dest || start) {
+        const p = dest || start;
+        g.href = 'https://www.google.com/maps/search/?api=1&query=' + fmt(p);
+      } else {
+        g.href = 'https://www.google.com/maps';
+      }
+    }
+
+    function setMode(next) {
+      mode = next;
+      document.getElementById('modeStart').classList.toggle('active', mode === 'start');
+      document.getElementById('modeDest').classList.toggle('active', mode === 'dest');
+    }
+
+    map.on('click', (e) => {
+      if (mode === 'start') {
+        start = e.latlng;
+      } else {
+        dest = e.latlng;
+      }
+      update();
+    });
+
+    document.getElementById('modeStart').addEventListener('click', () => setMode('start'));
+    document.getElementById('modeDest').addEventListener('click', () => setMode('dest'));
+
+    document.getElementById('loc').addEventListener('click', () => {
+      if (!navigator.geolocation) {
+        alert('Geolocation tidak didukung browser ini');
+        return;
+      }
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          const p = L.latLng(pos.coords.latitude, pos.coords.longitude);
+          if (mode === 'start') start = p; else dest = p;
+          map.setView(p, 15);
+          update();
+        },
+        () => alert('Gagal ambil lokasi. Pastikan izin lokasi aktif.'),
+        { enableHighAccuracy: true, timeout: 15000 }
+      );
+    });
+
+    document.getElementById('copy').addEventListener('click', async () => {
+      if (!start || !dest) {
+        alert('Pilih titik awal dan tujuan dulu');
+        return;
+      }
+      const text = fmt(start) + ' | ' + fmt(dest);
+      try {
+        await navigator.clipboard.writeText(text);
+      } catch (e) {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      }
+      const btn = document.getElementById('copy');
+      btn.textContent = 'Copied!';
+      setTimeout(() => { btn.textContent = 'Copy'; }, 1500);
+    });
+
+    if (start && dest) {
+      map.fitBounds([start, dest], { padding: [40, 40] });
+    } else if (start || dest) {
+      map.setView(start || dest, 15);
+    }
+
+    update();
+  </script>
+</body>
+</html>
