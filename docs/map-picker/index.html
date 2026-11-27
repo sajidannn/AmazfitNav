@@ -71,6 +71,9 @@
     let mode = 'start';
     let startMarker = null;
     let destMarker = null;
+    let routeLine = null;
+    let routeTimer = null;
+    let routeToken = 0;
 
     function parseLatLon(text) {
       if (!text) return null;
@@ -117,6 +120,57 @@
       return p.lat.toFixed(6) + ',' + p.lng.toFixed(6);
     }
 
+    function scheduleRoute() {
+      if (routeTimer) clearTimeout(routeTimer);
+      routeTimer = setTimeout(updateRoute, 500);
+    }
+
+    async function updateRoute() {
+      routeTimer = null;
+      const token = ++routeToken;
+      const hint = document.getElementById('hint');
+
+      if (!start || !dest) {
+        if (routeLine) {
+          map.removeLayer(routeLine);
+          routeLine = null;
+        }
+        hint.textContent = 'Pilih titik awal dan tujuan untuk melihat rute sepeda.';
+        return;
+      }
+
+      hint.textContent = 'Menghitung rute sepeda...';
+      try {
+        const url =
+          'https://routing.openstreetmap.de/routed-bike/route/v1/cycling/' +
+          start.lng + ',' + start.lat + ';' + dest.lng + ',' + dest.lat +
+          '?overview=full&geometries=geojson';
+        const res = await fetch(url);
+        const data = await res.json();
+        if (token !== routeToken) return;
+        if (data.code !== 'Ok' || !data.routes || !data.routes.length) {
+          throw new Error(data.code || 'route kosong');
+        }
+
+        const route = data.routes[0];
+        const coords = route.geometry.coordinates.map((c) => [c[1], c[0]]);
+        if (routeLine) map.removeLayer(routeLine);
+        routeLine = L.polyline(coords, {
+          color: '#35e06f',
+          weight: 6,
+          opacity: 0.9
+        }).addTo(map);
+        map.fitBounds(routeLine.getBounds(), { padding: [40, 40] });
+
+        hint.textContent =
+          'Rute sepeda: ' + (route.distance / 1000).toFixed(1) + ' km · ' +
+          Math.round(route.duration / 60) + ' menit. Copy lalu paste ke Settings.';
+      } catch (e) {
+        if (token !== routeToken) return;
+        hint.textContent = 'Rute tidak ditemukan. Titik tetap bisa di-copy.';
+      }
+    }
+
     function update() {
       if (start) ensureStartMarker();
       if (dest) ensureDestMarker();
@@ -135,6 +189,8 @@
       } else {
         g.href = 'https://www.google.com/maps';
       }
+
+      scheduleRoute();
     }
 
     function setMode(next) {

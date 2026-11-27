@@ -369,8 +369,8 @@ async function buildMapData(pts, key) {
 
   dbg('map tiles ' + tiles.length + ' z' + z)
 
-  const minLine = z >= 14 ? 24 : z === 13 ? 34 : 50
-  const minPoly = z >= 14 ? 32 : z === 13 ? 45 : 60
+  const minLine = z >= 14 ? 18 : z === 13 ? 28 : 45
+  const minPoly = z >= 14 ? 28 : z === 13 ? 40 : 55
   const lines = []
   const polys = []
   const lineClasses = {
@@ -579,7 +579,7 @@ function configKey() {
   )
 }
 
-function staticMapUrl(a, b) {
+function staticMapUrl(a, b, routePts) {
   const points = []
   if (a) points.push(a.lon + ',' + a.lat + ',pm2blm')
   if (b) points.push(b.lon + ',' + b.lat + ',pm2rdm')
@@ -587,7 +587,24 @@ function staticMapUrl(a, b) {
   let center = ''
   let zoom = 14
 
-  if (a && b) {
+  if (routePts && routePts.length >= 2) {
+    let minLat = 90
+    let minLon = 180
+    let maxLat = -90
+    let maxLon = -180
+    for (let i = 0; i < routePts.length; i++) {
+      const p = routePts[i]
+      if (p[0] < minLat) minLat = p[0]
+      if (p[0] > maxLat) maxLat = p[0]
+      if (p[1] < minLon) minLon = p[1]
+      if (p[1] > maxLon) maxLon = p[1]
+    }
+    center = ((minLon + maxLon) / 2).toFixed(6) + ',' + ((minLat + maxLat) / 2).toFixed(6)
+    const spanLat = haversine([minLat, minLon], [maxLat, minLon])
+    const spanLon = haversine([minLat, minLon], [minLat, maxLon])
+    const span = Math.max(spanLat, spanLon)
+    zoom = span < 1200 ? 15 : span < 3000 ? 14 : span < 8000 ? 13 : 12
+  } else if (a && b) {
     center = ((a.lon + b.lon) / 2).toFixed(6) + ',' + ((a.lat + b.lat) / 2).toFixed(6)
     const d = haversine([a.lat, a.lon], [b.lat, b.lon])
     zoom = d < 1500 ? 15 : d < 4000 ? 14 : d < 10000 ? 13 : 12
@@ -599,6 +616,15 @@ function staticMapUrl(a, b) {
     return ''
   }
 
+  let polyline = ''
+  if (routePts && routePts.length >= 2) {
+    const coords = []
+    for (let i = 0; i < routePts.length; i++) {
+      coords.push(routePts[i][1].toFixed(6) + ',' + routePts[i][0].toFixed(6))
+    }
+    polyline = '&pl=c:35e06f,w:6,' + coords.join(',')
+  }
+
   return (
     'https://static-maps.yandex.ru/1.x/?lang=en_US&ll=' +
     center +
@@ -606,6 +632,7 @@ function staticMapUrl(a, b) {
     zoom +
     '&l=map&size=600,300&pt=' +
     points.join('~') +
+    polyline +
     '&t=' +
     Date.now()
   )
@@ -639,14 +666,28 @@ async function refreshPreview() {
       origin = await geocode(originQ)
     }
 
-    const url = staticMapUrl(origin, dest)
-    const dist = origin ? Math.round(haversine([origin.lat, origin.lon], [dest.lat, dest.lon])) : -1
+    let routePts = null
+    let dist = -1
+    if (origin) {
+      try {
+        const route = await computeRoute(origin.lat, origin.lon, dest)
+        routePts = route.pts
+        dist = route.totalM
+      } catch (e) {
+        dbg('preview route err ' + (e && e.message ? e.message : e))
+      }
+      if (dist < 0) {
+        dist = Math.round(haversine([origin.lat, origin.lon], [dest.lat, dest.lon]))
+      }
+    }
+
+    const url = staticMapUrl(origin, dest, routePts)
 
     settings.settingsStorage.setItem(
       'preview',
-      JSON.stringify({ origin, dest, url, dist, updated: Date.now() })
+      JSON.stringify({ origin, dest, url, dist, hasRoute: !!routePts, updated: Date.now() })
     )
-    dbg('preview ready')
+    dbg('preview ready' + (routePts ? ' + route' : ''))
   } catch (e) {
     dbg('preview err ' + (e && e.message ? e.message : e))
   } finally {

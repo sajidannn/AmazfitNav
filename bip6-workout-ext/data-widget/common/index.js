@@ -533,6 +533,19 @@ function drawTurn(code, cx, cy) {
   canvas.drawLine({ x1: cx, y1: cy - s, x2: cx + px(10), y2: cy - s + px(10) })
 }
 
+function smoothScreenPath(points) {
+  if (points.length < 3) return points
+  const out = [points[0]]
+  for (let i = 0; i < points.length - 1; i++) {
+    const a = points[i]
+    const b = points[i + 1]
+    out.push({ x: a.x * 0.75 + b.x * 0.25, y: a.y * 0.75 + b.y * 0.25 })
+    out.push({ x: a.x * 0.25 + b.x * 0.75, y: a.y * 0.25 + b.y * 0.75 })
+  }
+  out.push(points[points.length - 1])
+  return out
+}
+
 function drawUserArrow() {
   if (!canvas) return
   const cx = W / 2
@@ -546,20 +559,32 @@ function drawUserArrow() {
     arrowAngle = heading !== null ? heading : currentBearing
   }
 
+  const zoomScale = Math.max(0.7, Math.min(1.4, 300 / mapRadius))
   const rad = (arrowAngle * Math.PI) / 180
-  const r = px(15)
+  const r = px(16 * zoomScale)
+  const base = px(8.5 * zoomScale)
   const tip = { x: cx + r * Math.sin(rad), y: cy - r * Math.cos(rad) }
   const left = {
-    x: cx + px(8) * Math.sin(rad + 2.5),
-    y: cy - px(8) * Math.cos(rad + 2.5)
+    x: cx + base * Math.sin(rad + 2.45),
+    y: cy - base * Math.cos(rad + 2.45)
   }
   const right = {
-    x: cx + px(8) * Math.sin(rad - 2.5),
-    y: cy - px(8) * Math.cos(rad - 2.5)
+    x: cx + base * Math.sin(rad - 2.45),
+    y: cy - base * Math.cos(rad - 2.45)
   }
 
-  canvas.drawCircle({ center_x: cx, center_y: cy, radius: px(11), color: 0x0b1220 })
-  canvas.drawPoly({ data_array: [tip, left, right, tip], color: 0x2ea8ff })
+  function expand(p, f) {
+    return { x: cx + (p.x - cx) * f, y: cy + (p.y - cy) * f }
+  }
+
+  canvas.drawCircle({ center_x: cx, center_y: cy, radius: px(13 * zoomScale), color: 0xffffff })
+  canvas.drawCircle({ center_x: cx, center_y: cy, radius: px(10.5 * zoomScale), color: 0x0b1220 })
+
+  canvas.drawPoly({
+    data_array: [expand(tip, 1.28), expand(left, 1.3), expand(right, 1.3), expand(tip, 1.28)],
+    color: 0xffffff
+  })
+  canvas.drawPoly({ data_array: [tip, left, right, tip], color: 0xffd166 })
 }
 
 function drawCompassRose() {
@@ -706,11 +731,12 @@ function redraw() {
       const s = projectWith(p[0], p[1], proj)
       routePts.push({ x: s[0], y: s[1] })
     }
+    const smoothRoute = smoothScreenPath(routePts)
 
-    canvas.setPaint({ color: 0x0b1220, line_width: px(13) })
-    canvas.strokePoly({ data_array: routePts })
-    canvas.setPaint({ color: 0x2ea8ff, line_width: px(7) })
-    canvas.strokePoly({ data_array: routePts })
+    canvas.setPaint({ color: 0x052e16, line_width: px(13) })
+    canvas.strokePoly({ data_array: smoothRoute, color: 0x052e16 })
+    canvas.setPaint({ color: 0x35e06f, line_width: px(7) })
+    canvas.strokePoly({ data_array: smoothRoute, color: 0x35e06f })
 
     const dest = routePts[routePts.length - 1]
     if (dest && dest.x > -40 && dest.x < W + 40 && dest.y > -40 && dest.y < H + 40) {
@@ -915,9 +941,9 @@ function drawMapBackground(proj) {
   }
 
   const styles = {
-    1: { color: 0x64748b, width: px(6) },
-    2: { color: 0x475569, width: px(4) },
-    3: { color: 0x334155, width: px(3) }
+    1: { color: 0x5a6778, width: px(6) },
+    2: { color: 0x3c4757, width: px(4) },
+    3: { color: 0x2a3340, width: px(3) }
   }
 
   for (let c = 1; c <= 3; c++) {
@@ -933,9 +959,15 @@ function drawMapBackground(proj) {
         arr.push({ x: q[0], y: q[1] })
       }
       if (arr.length === 2) {
-        canvas.drawLine({ x1: arr[0].x, y1: arr[0].y, x2: arr[1].x, y2: arr[1].y })
+        canvas.drawLine({
+          x1: arr[0].x,
+          y1: arr[0].y,
+          x2: arr[1].x,
+          y2: arr[1].y,
+          color: styles[c].color
+        })
       } else {
-        canvas.strokePoly({ data_array: arr })
+        canvas.strokePoly({ data_array: arr, color: styles[c].color })
       }
     }
   }
