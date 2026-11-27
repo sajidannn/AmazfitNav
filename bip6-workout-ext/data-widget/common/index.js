@@ -559,10 +559,9 @@ function drawUserArrow() {
     arrowAngle = heading !== null ? heading : currentBearing
   }
 
-  const zoomScale = Math.max(0.7, Math.min(1.4, 300 / mapRadius))
   const rad = (arrowAngle * Math.PI) / 180
-  const r = px(16 * zoomScale)
-  const base = px(8.5 * zoomScale)
+  const r = px(17)
+  const base = px(9)
   const tip = { x: cx + r * Math.sin(rad), y: cy - r * Math.cos(rad) }
   const left = {
     x: cx + base * Math.sin(rad + 2.45),
@@ -577,8 +576,8 @@ function drawUserArrow() {
     return { x: cx + (p.x - cx) * f, y: cy + (p.y - cy) * f }
   }
 
-  canvas.drawCircle({ center_x: cx, center_y: cy, radius: px(13 * zoomScale), color: 0xffffff })
-  canvas.drawCircle({ center_x: cx, center_y: cy, radius: px(10.5 * zoomScale), color: 0x0b1220 })
+  canvas.drawCircle({ center_x: cx, center_y: cy, radius: px(14), color: 0xffffff })
+  canvas.drawCircle({ center_x: cx, center_y: cy, radius: px(11), color: 0x0b1220 })
 
   canvas.drawPoly({
     data_array: [expand(tip, 1.28), expand(left, 1.3), expand(right, 1.3), expand(tip, 1.28)],
