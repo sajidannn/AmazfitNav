@@ -10,5 +10,10 @@
   "license": "ISC",
   "devDependencies": {
     "@zeppos/device-types": "^1.0.0"
+  },
+  "dependencies": {
+    "@mapbox/vector-tile": "^3.0.0",
+    "pako": "^2.1.0",
+    "pbf": "^3.2.1"
   }
 }

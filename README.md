@@ -72,14 +72,35 @@ Bip 6 memakai GPS **single-band**. Untuk fix yang cepat:
 - Tunggu status bar workout berubah **merah → hijau** sebelum mulai
 - Lakukan di area terbuka, bukan di bawah overhang / gedung
 
+## Fitur navigasi
+
+- Rute sepeda dari HP (Nominatim + OSRM) dikirim lewat BLE
+- Map-matching per segmen, progress, sisa jarak
+- Panah belokan, nama jalan, getar 100 m sebelum belokan
+- Deteksi off-route + reroute otomatis
+- Mode kompas **HDG / TRK / N** (heading-up, track-up, north-up)
+- Peringatan **RUTE DI BELAKANG** + getar
+- Zoom manual + skala
+- Peta vektor OpenStreetMap (OpenFreeMap / OpenMapTiles) dengan air, taman, dan jalan
+- Cache peta di sisi HP; data peta dikirim sekali per area rute
+
+Permission yang dipakai: `data:user.hd.workout`, `device:os.geolocation`,
+`device:os.compass`.
+
+Peta vektor: © OpenFreeMap · © OpenMapTiles · Data © OpenStreetMap contributors.
+
 ## Roadmap
 
 - [x] Mini app smoke test (render, CANVAS, GPS, vibrator)
 - [x] Workout Extension berjalan di Bip 6
 - [ ] Diagnostik GPS lengkap (AGPS age, CN0, mode)
-- [ ] Kirim rute dari HP (Gmaps share → OSRM bike route)
-- [ ] Peta mini + map-matching + getar sebelum belokan
-- [ ] Dynamic reroute
+- [x] Kirim rute dari HP (Gmaps share → OSRM bike route)
+- [x] Peta mini + map-matching + getar sebelum belokan
+- [x] Dynamic reroute
+- [x] Mode heading-up dengan kompas
+- [x] Peta vektor OpenStreetMap
+- [ ] Nama jalan pada peta vektor
+- [ ] Mode peta HD (opsional)
 
 ## Lisensi
 

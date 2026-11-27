@@ -1,13 +1,23 @@
 import { MessageBuilder } from '../shared/message-side'
+import { VectorTile } from '@mapbox/vector-tile'
+import Pbf from 'pbf'
+import { inflate } from 'pako'
 
 const messageBuilder = new MessageBuilder()
 
 const NOMINATIM = 'https://nominatim.openstreetmap.org/search'
 const OSRM = 'https://routing.openstreetmap.de/routed-bike/route/v1/cycling'
-const UA = 'BikeNavEXT/1.5 (personal Zepp OS project)'
+const TILE_BASE = 'https://tiles.openfreemap.org/planet/latest'
+const UA = 'BikeNavEXT/1.8 (personal Zepp OS project)'
+const MAP_TTL = 10 * 60 * 1000
+const MAP_MAX_TILES = 12
+const MAP_CORRIDOR_M = 400
 
 let geocodeCache = { query: '', result: null, ts: 0 }
 let routeCache = { key: '', result: null, ts: 0 }
+let mapCache = {}
+let tileCache = {}
+let tileLogged = false
 let debugLines = []
 let changeTimer = null
 let previewBusy = false
@@ -167,6 +177,369 @@ function simplify(points, minM, maxPts) {
   }
   return thinned
 }
+
+function bodyToBytes(body) {
+  if (!body) return null
+  if (typeof body === 'string') {
+    const out = new Uint8Array(body.length)
+    for (let i = 0; i < body.length; i++) out[i] = body.charCodeAt(i) & 0xff
+    return out
+  }
+  if (body instanceof ArrayBuffer) return new Uint8Array(body)
+  if (ArrayBuffer.isView(body)) {
+    return new Uint8Array(body.buffer, body.byteOffset, body.byteLength)
+  }
+  if (Array.isArray(body)) return new Uint8Array(body)
+  if (body.type === 'Buffer' && Array.isArray(body.data)) return new Uint8Array(body.data)
+  if (body.buffer instanceof ArrayBuffer) {
+    return new Uint8Array(body.buffer, body.byteOffset || 0, body.byteLength || body.buffer.byteLength)
+  }
+  return null
+}
+
+async function fetchTile(z, x, y) {
+  const key = z + '/' + x + '/' + y
+  const now = Date.now()
+  const cached = tileCache[key]
+  if (cached && now - cached.ts < 30 * 60 * 1000) return cached.bytes
+
+  const res = await withTimeout(
+    fetch({
+      url: TILE_BASE + '/' + key + '.pbf',
+      method: 'GET',
+      headers: {
+        'User-Agent': UA,
+        Accept: 'application/vnd.mapbox-vector-tile'
+      }
+    }),
+    15000,
+    'map tile'
+  )
+
+  const body = res && res.body
+  let bytes = null
+  if (res && typeof res.arrayBuffer === 'function') {
+    try {
+      const ab = await res.arrayBuffer()
+      bytes = new Uint8Array(ab)
+    } catch (e) {
+      bytes = null
+    }
+  }
+  if (!bytes) bytes = bodyToBytes(body)
+  if (!bytes) {
+    throw new Error('tile body ' + Object.prototype.toString.call(body))
+  }
+  if (!tileLogged) {
+    tileLogged = true
+    dbg('tile ' + Object.prototype.toString.call(body) + ' ' + bytes.length + 'B')
+  }
+  if (bytes.length > 2 && bytes[0] === 0x1f && bytes[1] === 0x8b) {
+    bytes = inflate(bytes)
+  }
+  if (!bytes || bytes.length < 4) throw new Error('tile empty')
+
+  tileCache[key] = { bytes, ts: now }
+  const keys = Object.keys(tileCache)
+  if (keys.length > 24) {
+    keys.sort((a, b) => tileCache[a].ts - tileCache[b].ts)
+    for (let i = 0; i < keys.length - 24; i++) delete tileCache[keys[i]]
+  }
+  return bytes
+}
+
+function distToPolyline(lat, lon, pts) {
+  let best = Infinity
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1]
+    const b = pts[i]
+    const lat0 = (a[0] + b[0]) / 2
+    const mx = 111320 * Math.cos((lat0 * Math.PI) / 180)
+    const my = 111320
+    const bx = (b[1] - a[1]) * mx
+    const by = (b[0] - a[0]) * my
+    const px = (lon - a[1]) * mx
+    const py = (lat - a[0]) * my
+    const l2 = bx * bx + by * by
+    let t = l2 ? (px * bx + py * by) / l2 : 0
+    t = Math.max(0, Math.min(1, t))
+    const dx = px - t * bx
+    const dy = py - t * by
+    const d = Math.sqrt(dx * dx + dy * dy)
+    if (d < best) best = d
+  }
+  return best
+}
+
+function routeBox(pts, padM) {
+  let minLat = 90
+  let minLon = 180
+  let maxLat = -90
+  let maxLon = -180
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i]
+    if (p[0] < minLat) minLat = p[0]
+    if (p[0] > maxLat) maxLat = p[0]
+    if (p[1] < minLon) minLon = p[1]
+    if (p[1] > maxLon) maxLon = p[1]
+  }
+  const lat0 = (minLat + maxLat) / 2
+  const padLat = padM / 111320
+  const padLon = padM / (111320 * Math.cos((lat0 * Math.PI) / 180))
+  return [minLat - padLat, minLon - padLon, maxLat + padLat, maxLon + padLon]
+}
+
+function chooseMapZoom(bb) {
+  const spanLat = haversine([bb[0], bb[1]], [bb[2], bb[1]])
+  const spanLon = haversine([bb[0], bb[1]], [bb[0], bb[3]])
+  const span = Math.max(spanLat, spanLon)
+  if (span > 12000) return 12
+  if (span > 5000) return 13
+  return 14
+}
+
+function lonToTile(lon, z) {
+  return Math.floor(((lon + 180) / 360) * Math.pow(2, z))
+}
+
+function latToTile(lat, z) {
+  const r = (lat * Math.PI) / 180
+  return Math.floor(
+    ((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2) * Math.pow(2, z)
+  )
+}
+
+function tileList(bb, z) {
+  const n = Math.pow(2, z)
+  const x0 = Math.max(0, Math.min(n - 1, lonToTile(bb[1], z)))
+  const x1 = Math.max(0, Math.min(n - 1, lonToTile(bb[3], z)))
+  const y0 = Math.max(0, Math.min(n - 1, latToTile(bb[2], z)))
+  const y1 = Math.max(0, Math.min(n - 1, latToTile(bb[0], z)))
+  const out = []
+  for (let x = x0; x <= x1; x++) {
+    for (let y = y0; y <= y1; y++) out.push([x, y])
+  }
+  return out
+}
+
+function simplifyGeo(coords, minM, close) {
+  if (coords.length <= 2) return coords
+  const out = [coords[0]]
+  for (let i = 1; i < coords.length - 1; i++) {
+    if (haversine(out[out.length - 1], coords[i]) >= minM) out.push(coords[i])
+  }
+  out.push(coords[coords.length - 1])
+  if (close && out.length > 2) {
+    const a = out[0]
+    const b = out[out.length - 1]
+    if (a[0] !== b[0] || a[1] !== b[1]) out.push([a[0], a[1]])
+  }
+  return out
+}
+
+function mapKeyFor(pts) {
+  let minLat = 90
+  let minLon = 180
+  let maxLat = -90
+  let maxLon = -180
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i]
+    if (p[0] < minLat) minLat = p[0]
+    if (p[0] > maxLat) maxLat = p[0]
+    if (p[1] < minLon) minLon = p[1]
+    if (p[1] > maxLon) maxLon = p[1]
+  }
+  return [
+    minLat.toFixed(3),
+    minLon.toFixed(3),
+    maxLat.toFixed(3),
+    maxLon.toFixed(3)
+  ].join(',')
+}
+
+async function buildMapData(pts, key) {
+  const bb = routeBox(pts, MAP_CORRIDOR_M)
+  let z = chooseMapZoom(bb)
+  let tiles = tileList(bb, z)
+  while (tiles.length > MAP_MAX_TILES && z > 10) {
+    z -= 1
+    tiles = tileList(bb, z)
+  }
+  if (tiles.length > MAP_MAX_TILES) tiles = tiles.slice(0, MAP_MAX_TILES)
+
+  dbg('map tiles ' + tiles.length + ' z' + z)
+
+  const minLine = z >= 14 ? 18 : z === 13 ? 28 : 45
+  const minPoly = z >= 14 ? 25 : z === 13 ? 35 : 55
+  const lines = []
+  const polys = []
+  const lineClasses = {
+    motorway: 1,
+    trunk: 1,
+    primary: 1,
+    secondary: 2,
+    tertiary: 2,
+    minor: 3
+  }
+  const waterClasses = { river: 10, lake: 10, pond: 10, ocean: 10 }
+  const landClasses = {
+    grass: 11,
+    wood: 12,
+    park: 11,
+    forest: 12,
+    meadow: 11,
+    recreation_ground: 11,
+    pitch: 13
+  }
+
+  function addTile(tile, tx, ty) {
+    function addLayer(name, classMap, isPoly) {
+      const layer = tile.layers[name]
+      if (!layer) return
+      const n = Math.pow(2, z)
+      for (let i = 0; i < layer.length; i++) {
+        const f = layer.feature(i)
+        const cls = classMap[f.properties.class]
+        if (!cls) continue
+        let rings
+        try {
+          rings = f.loadGeometry()
+        } catch (e) {
+          continue
+        }
+        for (let r = 0; r < rings.length; r++) {
+          const ring = rings[r]
+          if (ring.length < 2) continue
+          const coords = []
+          for (let k = 0; k < ring.length; k++) {
+            const p = ring[k]
+            const wx = (tx + p.x / layer.extent) / n
+            const wy = (ty + p.y / layer.extent) / n
+            const lat = (Math.atan(Math.sinh(Math.PI * (1 - 2 * wy))) * 180) / Math.PI
+            const lon = wx * 360 - 180
+            if (
+              lat < bb[0] - 0.01 ||
+              lat > bb[2] + 0.01 ||
+              lon < bb[1] - 0.01 ||
+              lon > bb[3] + 0.01
+            ) {
+              continue
+            }
+            coords.push([lat, lon])
+          }
+          if (coords.length < 2) continue
+          let near = false
+          for (let k = 0; k < coords.length; k++) {
+            if (distToPolyline(coords[k][0], coords[k][1], pts) <= MAP_CORRIDOR_M) {
+              near = true
+              break
+            }
+          }
+          if (!near) continue
+          const simp = simplifyGeo(coords, isPoly ? minPoly : minLine, isPoly)
+          if (simp.length < (isPoly ? 3 : 2)) continue
+          const arr = [cls, simp.length]
+          for (let k = 0; k < simp.length; k++) {
+            arr.push(Math.round(simp[k][0] * 1e5), Math.round(simp[k][1] * 1e5))
+          }
+          ;(isPoly ? polys : lines).push(arr)
+        }
+      }
+    }
+
+    addLayer('transportation', lineClasses, false)
+    addLayer('water', waterClasses, true)
+    addLayer('landcover', landClasses, true)
+    addLayer('landuse', landClasses, true)
+  }
+
+  let okTiles = 0
+  for (let i = 0; i < tiles.length; i += 3) {
+    const batch = tiles.slice(i, i + 3)
+    const bufs = await Promise.all(
+      batch.map((t) =>
+        fetchTile(z, t[0], t[1]).catch((e) => {
+          dbg('tile err ' + (e && e.message ? e.message : e))
+          return null
+        })
+      )
+    )
+    for (let k = 0; k < batch.length; k++) {
+      if (!bufs[k]) continue
+      try {
+        addTile(new VectorTile(new Pbf(bufs[k])), batch[k][0], batch[k][1])
+        okTiles += 1
+      } catch (e) {
+        dbg('decode err ' + (e && e.message ? e.message : e))
+      }
+    }
+  }
+
+  if (okTiles === 0) throw new Error('Peta gagal dimuat')
+
+  let totalPoints = 0
+  for (let i = 0; i < lines.length; i++) totalPoints += lines[i][1]
+  for (let i = 0; i < polys.length; i++) totalPoints += polys[i][1]
+  if (totalPoints > 6000) {
+    lines.sort((a, b) => a[0] - b[0])
+    const kept = []
+    let used = 0
+    for (let i = 0; i < lines.length; i++) {
+      if (used + lines[i][1] > 4500) continue
+      kept.push(lines[i])
+      used += lines[i][1]
+    }
+    lines.length = 0
+    for (let i = 0; i < kept.length; i++) lines.push(kept[i])
+    dbg('map trim ' + lines.length)
+  }
+
+  const data = { v: 1, z, key, l: [], p: [] }
+  for (let i = 0; i < lines.length; i++) {
+    const a = lines[i]
+    for (let k = 0; k < a.length; k++) data.l.push(a[k])
+  }
+  for (let i = 0; i < polys.length; i++) {
+    const a = polys[i]
+    for (let k = 0; k < a.length; k++) data.p.push(a[k])
+  }
+  data.n = lines.length + polys.length
+  return data
+}
+
+async function handleMapRequest(ctx, msg) {
+  const pts = msg.params && msg.params.pts
+  if (!Array.isArray(pts) || pts.length < 2) {
+    ctx.response({ data: { error: 'Map points missing' } })
+    return
+  }
+
+  const key = (msg.params && msg.params.key) || mapKeyFor(pts)
+  const cached = mapCache[key]
+  if (cached && Date.now() - cached.ts < MAP_TTL) {
+    dbg('map cache ' + cached.data.n + 'f')
+    ctx.response({ data: { result: cached.data } })
+    return
+  }
+
+  try {
+    const data = await buildMapData(pts, key)
+    const json = JSON.stringify(data)
+    mapCache[key] = { data, ts: Date.now() }
+    const keys = Object.keys(mapCache)
+    if (keys.length > 6) {
+      keys.sort((a, b) => mapCache[a].ts - mapCache[b].ts)
+      for (let i = 0; i < keys.length - 6; i++) delete mapCache[keys[i]]
+    }
+    dbg('map ok ' + data.n + 'f ' + json.length + 'B')
+    ctx.response({ data: { result: data } })
+  } catch (e) {
+    const msgText = e && e.message ? e.message : String(e)
+    dbg('map ERR ' + msgText)
+    ctx.response({ data: { error: msgText } })
+  }
+}
+
 
 function mapTurn(type, modifier) {
   if (type === 'arrive') return 'A'
@@ -463,6 +836,8 @@ AppSideService({
         })
       } else if (msg.method === 'GET_ROUTE' || msg.method === 'REROUTE') {
         handleRouteRequest(ctx, msg)
+      } else if (msg.method === 'GET_MAP') {
+        handleMapRequest(ctx, msg)
       } else {
         ctx.response({ data: { error: 'unknown-method' } })
       }

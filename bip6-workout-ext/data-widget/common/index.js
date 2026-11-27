@@ -66,6 +66,15 @@ let behindSince = 0
 let warnText = ''
 let zoomOverrideUntil = 0
 let lastRedrawAt = 0
+let mapData = null
+let mapKey = ''
+let mapPending = false
+let mapWatchdog = null
+let mapToken = 0
+let mapLines = []
+let mapPolys = []
+let mapLineClasses = { 1: [], 2: [], 3: [] }
+let mapFeatureCount = 0
 
 const TERMINAL = {
   done: 1,
@@ -323,7 +332,7 @@ function cycleViewMode() {
 
 function redrawThrottled() {
   const now = Date.now()
-  if (now - lastRedrawAt < 150) return
+  if (now - lastRedrawAt < 200) return
   lastRedrawAt = now
   redraw()
 }
@@ -444,10 +453,6 @@ function project(lat, lon, lat0, lon0) {
   }
 
   return [W / 2 + x, H / 2 + y]
-}
-
-function onScreen(p) {
-  return p[0] > -40 && p[0] < W + 40 && p[1] > -40 && p[1] < H + 40
 }
 
 function drawArrowPlaceholder() {
@@ -611,6 +616,13 @@ function drawScaleBar() {
     text_size: px(10),
     color: 0xffffff
   })
+  canvas.drawText({
+    x: px(8),
+    y: px(290),
+    text: '(c) OpenFreeMap/OSM',
+    text_size: px(8),
+    color: 0x475569
+  })
 }
 
 function drawWarn() {
@@ -677,6 +689,8 @@ function redraw() {
       mapRotation = 0
     }
 
+    drawMapBackground()
+
     const projected = []
     for (let i = 0; i < route.pts.length; i++) {
       const p = route.pts[i]
@@ -686,30 +700,26 @@ function redraw() {
 
     canvas.setPaint({ color: 0x0b1220, line_width: px(13) })
     for (let i = 1; i < projected.length; i++) {
-      if (onScreen(projected[i - 1]) || onScreen(projected[i])) {
-        canvas.drawLine({
-          x1: projected[i - 1][0],
-          y1: projected[i - 1][1],
-          x2: projected[i][0],
-          y2: projected[i][1]
-        })
-      }
+      canvas.drawLine({
+        x1: projected[i - 1][0],
+        y1: projected[i - 1][1],
+        x2: projected[i][0],
+        y2: projected[i][1]
+      })
     }
 
     canvas.setPaint({ color: 0x2ea8ff, line_width: px(7) })
     for (let i = 1; i < projected.length; i++) {
-      if (onScreen(projected[i - 1]) || onScreen(projected[i])) {
-        canvas.drawLine({
-          x1: projected[i - 1][0],
-          y1: projected[i - 1][1],
-          x2: projected[i][0],
-          y2: projected[i][1]
-        })
-      }
+      canvas.drawLine({
+        x1: projected[i - 1][0],
+        y1: projected[i - 1][1],
+        x2: projected[i][0],
+        y2: projected[i][1]
+      })
     }
 
     const dest = projected[projected.length - 1]
-    if (onScreen(dest)) {
+    if (dest && dest[0] > -40 && dest[0] < W + 40 && dest[1] > -40 && dest[1] < H + 40) {
       canvas.drawCircle({ center_x: dest[0], center_y: dest[1], radius: px(8), color: 0xff5a5f })
     }
 
@@ -734,6 +744,204 @@ function prepareRoute(r) {
   r.cum = cum
   r.distM = cum[cum.length - 1]
   return r
+}
+
+function mapKeyFor(pts) {
+  let minLat = 90
+  let minLon = 180
+  let maxLat = -90
+  let maxLon = -180
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i]
+    if (p[0] < minLat) minLat = p[0]
+    if (p[0] > maxLat) maxLat = p[0]
+    if (p[1] < minLon) minLon = p[1]
+    if (p[1] > maxLon) maxLon = p[1]
+  }
+  return [minLat.toFixed(3), minLon.toFixed(3), maxLat.toFixed(3), maxLon.toFixed(3)].join(',')
+}
+
+function parseMapFlat(arr, isPoly) {
+  const out = []
+  if (!arr || !arr.length) return out
+  let i = 0
+  while (i + 1 < arr.length) {
+    const cls = arr[i++]
+    const n = arr[i++]
+    if (!n || n < (isPoly ? 3 : 2) || i + n * 2 > arr.length) break
+    const p = []
+    let minLat = 90
+    let minLon = 180
+    let maxLat = -90
+    let maxLon = -180
+    for (let k = 0; k < n; k++) {
+      const lat = arr[i] / 100000
+      const lon = arr[i + 1] / 100000
+      i += 2
+      p.push([lat, lon])
+      if (lat < minLat) minLat = lat
+      if (lat > maxLat) maxLat = lat
+      if (lon < minLon) minLon = lon
+      if (lon > maxLon) maxLon = lon
+    }
+    if (isPoly) {
+      const w = haversine(minLat, minLon, minLat, maxLon)
+      const h = haversine(minLat, minLon, maxLat, minLon)
+      if (w * h < 250) continue
+    }
+    out.push({ c: cls, p, bb: [minLat, minLon, maxLat, maxLon] })
+  }
+  return out
+}
+
+function clearMap() {
+  mapData = null
+  mapKey = ''
+  mapLines = []
+  mapPolys = []
+  mapLineClasses = { 1: [], 2: [], 3: [] }
+  mapFeatureCount = 0
+}
+
+function prepareMap(data) {
+  mapLines = parseMapFlat(data.l, false)
+  mapPolys = parseMapFlat(data.p, true)
+  mapLineClasses = { 1: [], 2: [], 3: [] }
+  for (let i = 0; i < mapLines.length; i++) {
+    const f = mapLines[i]
+    if (!mapLineClasses[f.c]) mapLineClasses[f.c] = []
+    mapLineClasses[f.c].push(f)
+  }
+  mapFeatureCount = mapLines.length + mapPolys.length
+  mapData = data
+}
+
+function requestMap(r) {
+  if (!messageBuilder || mapPending || !r || !r.pts || r.pts.length < 2) return
+
+  const key = mapKeyFor(r.pts)
+  if (mapKey === key && mapData) return
+
+  mapPending = true
+  const token = ++mapToken
+  dbg('map req')
+
+  if (mapWatchdog) {
+    clearTimeout(mapWatchdog)
+    mapWatchdog = null
+  }
+  mapWatchdog = setTimeout(() => {
+    mapWatchdog = null
+    if (mapPending) {
+      mapPending = false
+      dbg('map watchdog')
+    }
+  }, 40000)
+
+  messageBuilder
+    .request({ method: 'GET_MAP', params: { key, pts: r.pts } }, { timeout: 35000 })
+    .then((res) => {
+      if (token !== mapToken) return
+      mapPending = false
+      if (mapWatchdog) {
+        clearTimeout(mapWatchdog)
+        mapWatchdog = null
+      }
+      if (!route || mapKeyFor(route.pts) !== key) {
+        if (route && res && res.result) requestMap(route)
+        return
+      }
+      if (!res || res.error || !res.result) {
+        dbg('map fail')
+        return
+      }
+      const data = res.result
+      if (!data.l && !data.p) {
+        dbg('map empty')
+        return
+      }
+      prepareMap(data)
+      mapKey = data.key || key
+      dbg('map ' + mapFeatureCount + 'f')
+      redraw()
+    })
+    .catch(() => {
+      if (token !== mapToken) return
+      mapPending = false
+      if (mapWatchdog) {
+        clearTimeout(mapWatchdog)
+        mapWatchdog = null
+      }
+      dbg('map timeout')
+      if (route && mapKeyFor(route.pts) !== key) requestMap(route)
+    })
+}
+
+function polyColor(c) {
+  if (c === 10) return 0x0e2a3a
+  if (c === 12) return 0x0b2413
+  if (c === 13) return 0x1a1f2e
+  return 0x0f2a18
+}
+
+function bbHit(bb, view) {
+  return !(bb[2] < view[0] || bb[0] > view[2] || bb[3] < view[1] || bb[1] > view[3])
+}
+
+function drawMapBackground() {
+  if (!mapData || userLat === null || userLon === null) return
+
+  const latD = (mapRadius * 1.6) / 111320
+  const lonD = (mapRadius * 1.6) / (111320 * Math.cos((userLat * Math.PI) / 180))
+  const view = [userLat - latD, userLon - lonD, userLat + latD, userLon + lonD]
+
+  for (let i = 0; i < mapPolys.length; i++) {
+    const f = mapPolys[i]
+    if (!bbHit(f.bb, view)) continue
+    const arr = []
+    let visible = false
+    let minX = 1e9
+    let maxX = -1e9
+    let minY = 1e9
+    let maxY = -1e9
+    for (let k = 0; k < f.p.length; k++) {
+      const q = project(f.p[k][0], f.p[k][1], userLat, userLon)
+      arr.push({ x: q[0], y: q[1] })
+      if (q[0] < minX) minX = q[0]
+      if (q[0] > maxX) maxX = q[0]
+      if (q[1] < minY) minY = q[1]
+      if (q[1] > maxY) maxY = q[1]
+    }
+    if (maxX > 0 && minX < W && maxY > 0 && minY < H) visible = true
+    if (!visible) continue
+    canvas.drawPoly({ data_array: arr, color: polyColor(f.c) })
+  }
+
+  const styles = {
+    1: { color: 0x64748b, width: px(6) },
+    2: { color: 0x475569, width: px(4) },
+    3: { color: 0x334155, width: px(3) }
+  }
+
+  for (let c = 1; c <= 3; c++) {
+    const list = mapLineClasses[c]
+    if (!list || !list.length) continue
+    canvas.setPaint({ color: styles[c].color, line_width: styles[c].width })
+    for (let i = 0; i < list.length; i++) {
+      const f = list[i]
+      if (!bbHit(f.bb, view)) continue
+      const arr = []
+      for (let k = 0; k < f.p.length; k++) {
+        const q = project(f.p[k][0], f.p[k][1], userLat, userLon)
+        arr.push({ x: q[0], y: q[1] })
+      }
+      if (arr.length === 2) {
+        canvas.drawLine({ x1: arr[0].x, y1: arr[0].y, x2: arr[1].x, y2: arr[1].y })
+      } else {
+        canvas.strokePoly({ data_array: arr })
+      }
+    }
+  }
 }
 
 function projectOnSegment(lat, lon, a, b) {
@@ -989,6 +1197,9 @@ function requestRoute(lat, lon, force, preview) {
       }
 
       mapRadius = 300
+      const newMapKey = mapKeyFor(r.pts)
+      if (newMapKey !== mapKey) clearMap()
+      requestMap(r)
       setStage('done', r.pts.length + ' pts')
       updateNext()
       redraw()
@@ -1251,6 +1462,7 @@ DataWidget({
     if (route) {
       updateNext()
       redraw()
+      if (!mapData && !mapPending) requestMap(route)
       requestDest().then(() => {
         if (route && latestConfigKey && route.configKey !== latestConfigKey) {
           dbg('config stale on resume')
@@ -1278,6 +1490,10 @@ DataWidget({
     if (watchdogTimer) {
       clearTimeout(watchdogTimer)
       watchdogTimer = null
+    }
+    if (mapWatchdog) {
+      clearTimeout(mapWatchdog)
+      mapWatchdog = null
     }
     if (speedTimer) {
       clearInterval(speedTimer)

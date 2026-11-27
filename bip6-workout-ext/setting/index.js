@@ -305,6 +305,16 @@ AppSettingsPage({
               lines.length ? lines.join('\n') : '(kosong)'
             )
           ]
+        ),
+        Text(
+          {
+            style: {
+              marginTop: '12px',
+              fontSize: '10px',
+              color: '#999'
+            }
+          },
+          'Peta jam: © OpenFreeMap · © OpenMapTiles · Data © OpenStreetMap contributors'
         )
       ]
     )
