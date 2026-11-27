@@ -6,8 +6,8 @@
     "appType": "app",
     "extType": "workout",
     "version": {
-      "code": 8,
-      "name": "1.5.1"
+      "code": 11,
+      "name": "1.8.0"
     },
     "icon": "icon.png",
     "vender": "local",
@@ -15,7 +15,8 @@
   },
   "permissions": [
     "data:user.hd.workout",
-    "device:os.geolocation"
+    "device:os.geolocation",
+    "device:os.compass"
   ],
   "runtime": {
     "apiVersion": {

@@ -2,15 +2,14 @@ import * as hmUI from '@zos/ui'
 import { px, log } from '@zos/utils'
 import { getPackageInfo } from '@zos/app'
 import * as ble from '@zos/ble'
-import { Geolocation, Vibrator, VIBRATOR_SCENE_SHORT_STRONG } from '@zos/sensor'
+import { Geolocation, Vibrator, VIBRATOR_SCENE_SHORT_STRONG, Compass, checkSensor, FREQ_MODE_NORMAL } from '@zos/sensor'
 import { getSportData } from '@zos/app-access'
 import { MessageBuilder } from '../../shared/message'
 
 const TAG = 'bikenav-ext'
 const W = px(390)
 const H = px(450)
-const MAP_RADIUS_M = 300
-const DEBUG_MAX = 4
+const DEBUG_MAX = 3
 
 let geo = null
 let geoListener = null
@@ -26,6 +25,8 @@ let speedTimer = null
 let previewTimer = null
 let watchdogTimer = null
 let pageLogger = null
+let compass = null
+let compassListener = null
 
 let route = null
 let routeSource = null
@@ -41,6 +42,30 @@ let satText = '-'
 let speedText = '-'
 let stage = 'boot'
 let debugLines = []
+let mapRadius = 300
+let currentTurn = ''
+let lastBuzzStep = -1
+let offRoute = false
+let offRouteSince = 0
+let arrived = false
+let lastSegIndex = 0
+let needGlobalMatch = true
+let compassHeading = null
+let compassCalibrated = false
+let compassAvailable = true
+let lastCompassAt = 0
+let compassText = 'C--'
+let gpsCourse = null
+let prevFix = null
+let gpsLineText = ''
+let viewMode = 'heading'
+let mapRotation = 0
+let currentBearing = 0
+let routeBehind = false
+let behindSince = 0
+let warnText = ''
+let zoomOverrideUntil = 0
+let lastRedrawAt = 0
 
 const TERMINAL = {
   done: 1,
@@ -90,15 +115,17 @@ function armWatchdog() {
   watchdogTimer = setTimeout(() => {
     watchdogTimer = null
     if (stage === 'link' || stage === 'status') {
-      dbg('WATCHDOG shake retry')
+      dbg('WATCHDOG shake')
       retryShake()
       armWatchdog()
     } else if (stage === 'route') {
       routePending = false
-      dbg('WATCHDOG route timeout')
+      offRoute = false
+      offRouteSince = 0
+      dbg('WATCHDOG route')
       setStage('route-timeout')
     } else if (stage === 'side-ok' || stage === 'dest') {
-      dbg('WATCHDOG dest retry')
+      dbg('WATCHDOG dest')
       retryAll()
     }
   }, ms)
@@ -140,8 +167,172 @@ function haversine(lat1, lon1, lat2, lon2) {
   return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
 }
 
+function bearingDegrees(lat1, lon1, lat2, lon2) {
+  const dLon = ((lon2 - lon1) * Math.PI) / 180
+  const y = Math.sin(dLon) * Math.cos((lat2 * Math.PI) / 180)
+  const x =
+    Math.cos((lat1 * Math.PI) / 180) * Math.sin((lat2 * Math.PI) / 180) -
+    Math.sin((lat1 * Math.PI) / 180) *
+      Math.cos((lat2 * Math.PI) / 180) *
+      Math.cos(dLon)
+  return ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360
+}
+
+function angleDiff(a, b) {
+  return ((a - b + 540) % 360) - 180
+}
+
+function bearingAt(index) {
+  if (!route || !route.pts || route.pts.length < 2) return 0
+  const i = Math.max(0, Math.min(index, route.pts.length - 2))
+  return bearingDegrees(route.pts[i][0], route.pts[i][1], route.pts[i + 1][0], route.pts[i + 1][1])
+}
+
+function activeHeading() {
+  if (compassHeading !== null && Date.now() - lastCompassAt < 8000) return compassHeading
+  if (gpsCourse !== null) return gpsCourse
+  return null
+}
+
+function setWarn(text) {
+  warnText = text
+}
+
+function updateHeadingUi() {
+  const heading = activeHeading()
+
+  if (compassHeading !== null) {
+    compassText = 'C' + (Math.round(compassHeading) % 360)
+  } else if (!compassAvailable) {
+    compassText = 'C n/a'
+  } else if (!compassCalibrated) {
+    compassText = 'C!'
+  } else {
+    compassText = 'C--'
+  }
+  updateGpsLine()
+
+  if (
+    route &&
+    userLat !== null &&
+    routeSource !== 'preview' &&
+    !offRoute &&
+    !arrived &&
+    heading !== null
+  ) {
+    const diff = Math.abs(angleDiff(heading, currentBearing))
+    if (diff > 115) {
+      if (!behindSince) behindSince = Date.now()
+      if (!routeBehind && Date.now() - behindSince > 1500) {
+        routeBehind = true
+        vibrate()
+        dbg('route behind ' + Math.round(diff))
+      }
+    } else {
+      behindSince = 0
+      if (routeBehind && diff < 75) routeBehind = false
+    }
+    setWarn(routeBehind ? 'RUTE DI BELAKANG' : '')
+  } else {
+    routeBehind = false
+    behindSince = 0
+    setWarn('')
+  }
+}
+
+function onCompassChange() {
+  if (!compass) return
+  try {
+    compassCalibrated = !!compass.getStatus()
+    const raw = compass.getDirectionAngle()
+    if (compassCalibrated && typeof raw === 'number' && isFinite(raw)) {
+      const next = ((raw % 360) + 360) % 360
+      if (compassHeading === null) {
+        compassHeading = next
+      } else {
+        const delta = angleDiff(next, compassHeading)
+        compassHeading = ((compassHeading + delta * 0.3) % 360 + 360) % 360
+      }
+      lastCompassAt = Date.now()
+    } else {
+      compassHeading = null
+    }
+    updateHeadingUi()
+    redrawThrottled()
+  } catch (e) {
+    compassHeading = null
+    compassCalibrated = false
+  }
+}
+
+function startCompass(logger) {
+  if (compass) return
+  try {
+    if (typeof checkSensor === 'function' && !checkSensor(Compass)) {
+      compassAvailable = false
+      compassText = 'C n/a'
+      dbg('compass n/a')
+      return
+    }
+    compass = new Compass()
+    compassListener = onCompassChange
+    compass.onChange(compassListener)
+    try {
+      compass.setFreqMode(FREQ_MODE_NORMAL)
+    } catch (e) {
+      // default frequency is fine
+    }
+    compass.start()
+    logger.log('compass start')
+    setTimeout(() => {
+      if (compass && !compassCalibrated) dbg('kompas belum kalibrasi')
+    }, 2500)
+  } catch (e) {
+    compassAvailable = false
+    compass = null
+    compassListener = null
+    compassText = 'C err'
+    logger.log('compass failed', e && e.message)
+  }
+}
+
+function stopCompass() {
+  if (!compass) return
+  try {
+    if (compassListener) compass.offChange(compassListener)
+  } catch (e) {
+    // ignore
+  }
+  try {
+    compass.stop()
+  } catch (e) {
+    // ignore
+  }
+  compass = null
+  compassListener = null
+  compassHeading = null
+}
+
+function cycleViewMode() {
+  const modes = ['heading', 'track', 'north']
+  const i = modes.indexOf(viewMode)
+  viewMode = modes[(i + 1) % modes.length]
+  dbg('mode ' + viewMode)
+  redraw()
+}
+
+function redrawThrottled() {
+  const now = Date.now()
+  if (now - lastRedrawAt < 150) return
+  lastRedrawAt = now
+  redraw()
+}
+
 function updateGpsLine() {
-  setText(gpsLabel, 'GPS ' + gpsState + ' | sat ' + satText + ' | ' + speedText + ' km/h')
+  const text = 'GPS ' + gpsState + ' | sat ' + satText + ' | ' + speedText + ' km/h | ' + compassText
+  if (text === gpsLineText && gpsLabel) return
+  gpsLineText = text
+  setText(gpsLabel, text)
 }
 
 function onGeoChange() {
@@ -151,6 +342,20 @@ function onGeoChange() {
       userLat = geo.getLatitude()
       userLon = geo.getLongitude()
       gpsState = 'OK'
+
+      if (prevFix) {
+        const moved = haversine(prevFix[0], prevFix[1], userLat, userLon)
+        const elapsed = Date.now() - prevFix[2]
+        if (moved > 8 || elapsed > 5000) {
+          if (moved > 3) {
+            gpsCourse = bearingDegrees(prevFix[0], prevFix[1], userLat, userLon)
+          }
+          prevFix = [userLat, userLon, Date.now()]
+        }
+      } else {
+        prevFix = [userLat, userLon, Date.now()]
+      }
+
       updateGpsLine()
 
       if (!route || routeSource === 'preview') {
@@ -220,25 +425,228 @@ function startGps(logger) {
 }
 
 function project(lat, lon, lat0, lon0) {
-  const mPerPx = (2 * MAP_RADIUS_M) / H
-  const x =
-    W / 2 +
-    (((lon - lon0) * Math.PI) / 180) * 6371000 * Math.cos((lat0 * Math.PI) / 180) / mPerPx
-  const y = H / 2 - ((((lat - lat0) * Math.PI) / 180) * 6371000) / mPerPx
-  return [x, y]
+  const mPerPx = (2 * mapRadius) / H
+  const east =
+    (((lon - lon0) * Math.PI) / 180) * 6371000 * Math.cos((lat0 * Math.PI) / 180)
+  const north = (((lat - lat0) * Math.PI) / 180) * 6371000
+
+  let x = east / mPerPx
+  let y = -north / mPerPx
+
+  if (mapRotation) {
+    const rad = (-mapRotation * Math.PI) / 180
+    const cos = Math.cos(rad)
+    const sin = Math.sin(rad)
+    const xr = x * cos - y * sin
+    const yr = x * sin + y * cos
+    x = xr
+    y = yr
+  }
+
+  return [W / 2 + x, H / 2 + y]
 }
 
 function onScreen(p) {
   return p[0] > -40 && p[0] < W + 40 && p[1] > -40 && p[1] < H + 40
 }
 
-function drawArrow() {
+function drawArrowPlaceholder() {
   if (!canvas) return
   const cx = W / 2
   canvas.setPaint({ color: 0x2ea8ff, line_width: px(16) })
   canvas.drawLine({ x1: cx, y1: px(270), x2: cx, y2: px(110) })
   canvas.drawLine({ x1: cx, y1: px(110), x2: cx - px(54), y2: px(164) })
   canvas.drawLine({ x1: cx, y1: px(110), x2: cx + px(54), y2: px(164) })
+}
+
+function drawProgress(progress) {
+  const x = px(10)
+  const y = px(72)
+  const w = W - px(20)
+  const h = px(4)
+
+  try {
+    canvas.setPaint({ color: 0x1f2937, line_width: 1 })
+    canvas.drawRect({ x1: x, y1: y, x2: x + w, y2: y + h, color: 0x1f2937 })
+    const pct = Math.max(0, Math.min(1, progress / (route.distM || route.totalM || 1)))
+    if (pct > 0) {
+      canvas.drawRect({ x1: x, y1: y, x2: x + w * pct, y2: y + h, color: 0x2ea8ff })
+    }
+  } catch (e) {
+    // ignore
+  }
+}
+
+function drawTurn(code, cx, cy) {
+  if (!canvas || !code) return
+  const s = px(14)
+  canvas.setPaint({ color: 0xffffff, line_width: px(5) })
+
+  if (code === 'A') {
+    canvas.drawCircle({ center_x: cx, center_y: cy, radius: px(10), color: 0x7ee787 })
+    return
+  }
+
+  if (code === 'X') {
+    canvas.drawLine({ x1: cx - s, y1: cy - s, x2: cx + s, y2: cy + s })
+    canvas.drawLine({ x1: cx + s, y1: cy - s, x2: cx - s, y2: cy + s })
+    return
+  }
+
+  if (code === 'U') {
+    canvas.drawLine({ x1: cx - s, y1: cy + s, x2: cx - s, y2: cy - s })
+    canvas.drawLine({ x1: cx - s, y1: cy - s, x2: cx + s, y2: cy - s })
+    canvas.drawLine({ x1: cx + s, y1: cy - s, x2: cx + s, y2: cy })
+    canvas.drawLine({ x1: cx + s, y1: cy, x2: cx + s - px(9), y2: cy - px(9) })
+    canvas.drawLine({ x1: cx + s, y1: cy, x2: cx + s + px(9), y2: cy - px(9) })
+    return
+  }
+
+  if (code === 'R' || code === 'SR' || code === 'SHR') {
+    canvas.drawLine({ x1: cx - s, y1: cy, x2: cx + s, y2: cy })
+    canvas.drawLine({ x1: cx + s, y1: cy, x2: cx + s - px(10), y2: cy - px(10) })
+    canvas.drawLine({ x1: cx + s, y1: cy, x2: cx + s - px(10), y2: cy + px(10) })
+    return
+  }
+
+  if (code === 'L' || code === 'SL' || code === 'SHL') {
+    canvas.drawLine({ x1: cx + s, y1: cy, x2: cx - s, y2: cy })
+    canvas.drawLine({ x1: cx - s, y1: cy, x2: cx - s + px(10), y2: cy - px(10) })
+    canvas.drawLine({ x1: cx - s, y1: cy, x2: cx - s + px(10), y2: cy + px(10) })
+    return
+  }
+
+  canvas.drawLine({ x1: cx, y1: cy + s, x2: cx, y2: cy - s })
+  canvas.drawLine({ x1: cx, y1: cy - s, x2: cx - px(10), y2: cy - s + px(10) })
+  canvas.drawLine({ x1: cx, y1: cy - s, x2: cx + px(10), y2: cy - s + px(10) })
+}
+
+function drawUserArrow() {
+  if (!canvas) return
+  const cx = W / 2
+  const cy = H / 2
+  const heading = activeHeading()
+  let arrowAngle = 0
+
+  if (viewMode === 'track') {
+    arrowAngle = heading !== null ? angleDiff(heading, currentBearing) : 0
+  } else if (viewMode === 'north') {
+    arrowAngle = heading !== null ? heading : currentBearing
+  }
+
+  const rad = (arrowAngle * Math.PI) / 180
+  const r = px(15)
+  const tip = { x: cx + r * Math.sin(rad), y: cy - r * Math.cos(rad) }
+  const left = {
+    x: cx + px(8) * Math.sin(rad + 2.5),
+    y: cy - px(8) * Math.cos(rad + 2.5)
+  }
+  const right = {
+    x: cx + px(8) * Math.sin(rad - 2.5),
+    y: cy - px(8) * Math.cos(rad - 2.5)
+  }
+
+  canvas.drawCircle({ center_x: cx, center_y: cy, radius: px(11), color: 0x0b1220 })
+  canvas.drawPoly({ data_array: [tip, left, right, tip], color: 0x2ea8ff })
+}
+
+function drawCompassRose() {
+  if (!canvas) return
+  const cx = W - px(34)
+  const cy = px(104)
+  const r = px(17)
+
+  canvas.drawCircle({ center_x: cx, center_y: cy, radius: r, color: 0x111827 })
+
+  const rad = (-mapRotation * Math.PI) / 180
+  const nr = px(14)
+  const nx = cx + nr * Math.sin(rad)
+  const ny = cy - nr * Math.cos(rad)
+  const sx = cx - nr * Math.sin(rad)
+  const sy = cy + nr * Math.cos(rad)
+
+  canvas.setPaint({ color: 0xef4444, line_width: px(3) })
+  canvas.drawLine({ x1: cx, y1: cy, x2: nx, y2: ny })
+  canvas.setPaint({ color: 0x6b7280, line_width: px(2) })
+  canvas.drawLine({ x1: cx, y1: cy, x2: sx, y2: sy })
+  canvas.drawText({ x: nx - px(4), y: ny - px(7), text: 'N', text_size: px(10), color: 0xffffff })
+
+  const label = viewMode === 'heading' ? 'HDG' : viewMode === 'track' ? 'TRK' : 'N'
+  canvas.drawText({
+    x: cx - px(14),
+    y: cy + px(20),
+    text: label,
+    text_size: px(10),
+    color: 0x9fb3c8
+  })
+}
+
+function drawScaleBar() {
+  if (!canvas) return
+  const mPerPx = (2 * mapRadius) / H
+  const candidates = [20, 50, 100, 200, 500, 1000, 2000]
+  let best = candidates[0]
+  let bestDiff = Infinity
+
+  for (let i = 0; i < candidates.length; i++) {
+    const diff = Math.abs(candidates[i] / mPerPx - px(55))
+    if (diff < bestDiff) {
+      bestDiff = diff
+      best = candidates[i]
+    }
+  }
+
+  const len = best / mPerPx
+  const x = px(12)
+  const y = px(88)
+
+  canvas.setPaint({ color: 0xffffff, line_width: px(2) })
+  canvas.drawLine({ x1: x, y1: y, x2: x + len, y2: y })
+  canvas.drawLine({ x1: x, y1: y - px(4), x2: x, y2: y + px(4) })
+  canvas.drawLine({ x1: x + len, y1: y - px(4), x2: x + len, y2: y + px(4) })
+  canvas.drawText({
+    x: x + len + px(6),
+    y: y - px(7),
+    text: best >= 1000 ? best / 1000 + 'km' : best + 'm',
+    text_size: px(10),
+    color: 0xffffff
+  })
+}
+
+function drawWarn() {
+  if (!canvas || !warnText) return
+  const w = px(250)
+  const x = W / 2 - w / 2
+  const y = px(280)
+
+  canvas.drawRect({ x1: x, y1: y, x2: x + w, y2: y + px(18), color: 0x3b0a0a })
+  const tx = Math.max(x + px(8), W / 2 - warnText.length * px(3.6))
+  canvas.drawText({
+    x: tx,
+    y: y + px(2),
+    text: warnText,
+    text_size: px(13),
+    color: 0xff5a5f
+  })
+}
+
+function drawZoomButtons() {
+  if (!canvas) return
+  const x = W - px(28)
+  const y1 = px(238)
+  const y2 = px(274)
+
+  canvas.drawCircle({ center_x: x, center_y: y1, radius: px(14), color: 0x1f2937 })
+  canvas.drawText({ x: x - px(5), y: y1 - px(9), text: '+', text_size: px(18), color: 0xffffff })
+  canvas.drawCircle({ center_x: x, center_y: y2, radius: px(14), color: 0x1f2937 })
+  canvas.drawText({ x: x - px(4), y: y2 - px(7), text: '-', text_size: px(18), color: 0xffffff })
+}
+
+function zoomBy(factor) {
+  zoomOverrideUntil = Date.now() + 30000
+  mapRadius = Math.max(80, Math.min(1500, mapRadius * factor))
+  dbg('zoom ' + Math.round(mapRadius) + 'm')
+  redraw()
 }
 
 function redraw() {
@@ -250,29 +658,68 @@ function redraw() {
   }
 
   if (!route || !route.pts || userLat === null) {
-    drawArrow()
+    mapRotation = viewMode === 'heading' && activeHeading() !== null ? activeHeading() : 0
+    drawArrowPlaceholder()
+    drawCompassRose()
     return
   }
 
   try {
-    canvas.setPaint({ color: 0x2ea8ff, line_width: px(9) })
-    let prev = null
+    const near = nearestSegment(userLat, userLon)
+    currentBearing = bearingAt(near.index)
+    const heading = activeHeading()
+
+    if (viewMode === 'heading') {
+      mapRotation = heading !== null ? heading : currentBearing
+    } else if (viewMode === 'track') {
+      mapRotation = currentBearing
+    } else {
+      mapRotation = 0
+    }
+
+    const projected = []
     for (let i = 0; i < route.pts.length; i++) {
       const p = route.pts[i]
       const s = project(p[0], p[1], userLat, userLon)
-      if (prev && (onScreen(prev) || onScreen(s))) {
-        canvas.drawLine({ x1: prev[0], y1: prev[1], x2: s[0], y2: s[1] })
+      projected.push(s)
+    }
+
+    canvas.setPaint({ color: 0x0b1220, line_width: px(13) })
+    for (let i = 1; i < projected.length; i++) {
+      if (onScreen(projected[i - 1]) || onScreen(projected[i])) {
+        canvas.drawLine({
+          x1: projected[i - 1][0],
+          y1: projected[i - 1][1],
+          x2: projected[i][0],
+          y2: projected[i][1]
+        })
       }
-      prev = s
     }
 
-    const dest = route.pts[route.pts.length - 1]
-    const d = project(dest[0], dest[1], userLat, userLon)
-    if (onScreen(d)) {
-      canvas.drawCircle({ center_x: d[0], center_y: d[1], radius: px(8), color: 0xff5a5f })
+    canvas.setPaint({ color: 0x2ea8ff, line_width: px(7) })
+    for (let i = 1; i < projected.length; i++) {
+      if (onScreen(projected[i - 1]) || onScreen(projected[i])) {
+        canvas.drawLine({
+          x1: projected[i - 1][0],
+          y1: projected[i - 1][1],
+          x2: projected[i][0],
+          y2: projected[i][1]
+        })
+      }
     }
 
-    canvas.drawCircle({ center_x: W / 2, center_y: H / 2, radius: px(9), color: 0xffffff })
+    const dest = projected[projected.length - 1]
+    if (onScreen(dest)) {
+      canvas.drawCircle({ center_x: dest[0], center_y: dest[1], radius: px(8), color: 0xff5a5f })
+    }
+
+    drawUserArrow()
+    drawCompassRose()
+    drawScaleBar()
+    drawZoomButtons()
+    drawProgress(near.along)
+    drawTurn(currentTurn, px(45), px(322))
+    drawWarn()
   } catch (e) {
     console.log(TAG, 'draw route failed', e && e.message)
   }
@@ -285,56 +732,177 @@ function prepareRoute(r) {
     cum.push(cum[i - 1] + haversine(pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1]))
   }
   r.cum = cum
+  r.distM = cum[cum.length - 1]
   return r
 }
 
-function nearestIndex(lat, lon) {
-  let best = 0
-  let bestD = Infinity
-  for (let i = 0; i < route.pts.length; i++) {
-    const d = haversine(lat, lon, route.pts[i][0], route.pts[i][1])
-    if (d < bestD) {
-      bestD = d
-      best = i
-    }
-  }
-  return { index: best, dist: bestD }
+function projectOnSegment(lat, lon, a, b) {
+  const lat0 = (a[0] + b[0]) / 2
+  const mPerDegLat = 111320
+  const mPerDegLon = 111320 * Math.cos((lat0 * Math.PI) / 180)
+
+  const bx = (b[1] - a[1]) * mPerDegLon
+  const by = (b[0] - a[0]) * mPerDegLat
+  const px = (lon - a[1]) * mPerDegLon
+  const py = (lat - a[0]) * mPerDegLat
+
+  const dx = bx
+  const dy = by
+  const len2 = dx * dx + dy * dy
+  let t = len2 > 0 ? (px * dx + py * dy) / len2 : 0
+  t = Math.max(0, Math.min(1, t))
+
+  const qx = t * dx
+  const qy = t * dy
+  const dist = Math.sqrt((px - qx) * (px - qx) + (py - qy) * (py - qy))
+
+  return { t, dist }
 }
 
-function turnSymbol(code) {
-  if (code === 'L') return '<'
-  if (code === 'R') return '>'
-  if (code === 'SL') return '<'
-  if (code === 'SR') return '>'
-  if (code === 'SHL') return '<<'
-  if (code === 'SHR') return '>>'
-  if (code === 'U') return 'U'
-  if (code === 'A') return '*'
-  return '^'
+function nearestSegment(lat, lon) {
+  if (!route || !route.cum || route.pts.length < 2) {
+    return { index: 0, t: 0, dist: Infinity, along: 0 }
+  }
+
+  const n = route.pts.length
+  let best = { index: 0, t: 0, dist: Infinity, along: 0 }
+
+  function consider(i) {
+    const a = route.pts[i]
+    const b = route.pts[i + 1]
+    const r = projectOnSegment(lat, lon, a, b)
+    if (r.dist < best.dist) {
+      const segLen = route.cum[i + 1] - route.cum[i]
+      best = {
+        index: i,
+        t: r.t,
+        dist: r.dist,
+        along: route.cum[i] + r.t * segLen
+      }
+    }
+  }
+
+  // Cari di sekitar posisi terakhir supaya progress tidak loncat ke segmen lain
+  // yang kebetulan berdekatan (jalan paralel / rute bolak-balik).
+  if (needGlobalMatch) {
+    for (let i = 0; i < n - 1; i++) consider(i)
+    needGlobalMatch = false
+  } else {
+    const start = Math.max(0, lastSegIndex - 8)
+    const end = Math.min(n - 2, lastSegIndex + 40)
+    for (let i = start; i <= end; i++) consider(i)
+
+    if (best.dist > 80) {
+      best = { index: 0, t: 0, dist: Infinity, along: 0 }
+      for (let i = 0; i < n - 1; i++) consider(i)
+    }
+  }
+
+  lastSegIndex = best.index
+  return best
+}
+
+function chooseRadius(distToTurn) {
+  if (distToTurn < 80) return 120
+  if (distToTurn < 250) return 190
+  if (distToTurn < 600) return 320
+  return 520
 }
 
 function updateNext() {
   if (!route || userLat === null) return
 
-  const near = nearestIndex(userLat, userLon)
-  const progress = route.cum[near.index]
-  let next = null
+  const near = nearestSegment(userLat, userLon)
+  currentBearing = bearingAt(near.index)
+  const progress = near.along
+  const remaining = Math.max(0, (route.distM || route.totalM || 0) - progress)
 
-  for (let i = 0; i < route.steps.length; i++) {
-    if (route.steps[i].at > progress + 10) {
-      next = route.steps[i]
+  checkOffRoute(near)
+  updateHeadingUi()
+
+  const destShort = (route.dest || destName || 'rute').slice(0, 22)
+  setText(routeLabel, destShort + ' | sisa ' + (remaining / 1000).toFixed(1) + ' km')
+
+  if (offRoute) {
+    currentTurn = 'X'
+    setText(nextLabel, 'Off route\nmenghitung ulang...')
+    return
+  }
+
+  if (remaining < 20) {
+    currentTurn = 'A'
+    setText(nextLabel, 'Sampai tujuan')
+    if (!arrived) {
+      arrived = true
+      vibrate()
+      dbg('arrived')
+    }
+    return
+  }
+
+  const steps = route.steps || []
+  let next = null
+  let nextIndex = -1
+  for (let i = 0; i < steps.length; i++) {
+    if (steps[i].at > progress + 5) {
+      next = steps[i]
+      nextIndex = i
       break
     }
   }
 
   if (!next) {
+    currentTurn = 'A'
     setText(nextLabel, 'Sampai tujuan')
     return
   }
 
+  currentTurn = next.turn
   const distTo = Math.max(0, Math.round(next.at - progress))
-  const name = (next.name || '').slice(0, 28)
-  setText(nextLabel, turnSymbol(next.turn) + ' ' + distTo + ' m\n' + name)
+  if (Date.now() > zoomOverrideUntil) {
+    const targetRadius = chooseRadius(distTo)
+    if (Math.abs(targetRadius - mapRadius) > 20) mapRadius = targetRadius
+  }
+
+  const name = (next.name || '').slice(0, 24)
+  const distText = distTo < 20 ? 'sekarang' : distTo + ' m'
+  setText(nextLabel, distText + (name ? '\n' + name : ''))
+
+  if (distTo <= 100 && distTo > 0 && lastBuzzStep !== nextIndex) {
+    lastBuzzStep = nextIndex
+    vibrate()
+    dbg('buzz ' + distTo + 'm')
+  }
+}
+
+function checkOffRoute(near) {
+  if (!route || routeSource === 'preview' || routePending || arrived) return
+
+  const now = Date.now()
+  const threshold = 45
+
+  if (near.dist <= threshold) {
+    offRouteSince = 0
+    if (offRoute) {
+      offRoute = false
+      dbg('back on route')
+    }
+    return
+  }
+
+  if (!offRouteSince) {
+    offRouteSince = now
+    return
+  }
+
+  if (now - offRouteSince < 8000) return
+  if (now - lastRouteAttempt < 20000) return
+
+  offRoute = true
+  dbg('OFF ' + Math.round(near.dist) + 'm')
+  vibrate()
+  setText(nextLabel, 'Off route\nmenghitung ulang...')
+  requestRoute(userLat, userLon, true, false)
 }
 
 function clearPreviewTimer() {
@@ -354,7 +922,7 @@ function requestDest() {
       destName = (d && d.destQuery) || ''
       latestConfigKey = (d && d.configKey) || ''
       if (destName) {
-        setText(routeLabel, 'Tujuan: ' + destName.slice(0, 34))
+        setText(routeLabel, 'Tujuan: ' + destName.slice(0, 28))
       } else {
         setText(routeLabel, 'tujuan belum diset di HP')
       }
@@ -385,12 +953,16 @@ function requestRoute(lat, lon, force, preview) {
     .then((res) => {
       routePending = false
       if (res && res.error) {
+        offRoute = false
+        offRouteSince = 0
         setStage('error', res.error)
         return
       }
 
       const r = res && res.result
       if (!r || !r.pts || r.pts.length < 2) {
+        offRoute = false
+        offRouteSince = 0
         setStage('error', 'route kosong')
         return
       }
@@ -398,6 +970,17 @@ function requestRoute(lat, lon, force, preview) {
       prepareRoute(r)
       route = r
       routeSource = r.preview ? 'preview' : 'gps'
+      route.configKey = r.configKey || ''
+      lastBuzzStep = -1
+      lastSegIndex = 0
+      needGlobalMatch = true
+      offRoute = false
+      offRouteSince = 0
+      arrived = false
+      routeBehind = false
+      behindSince = 0
+      zoomOverrideUntil = 0
+      setWarn('')
       clearPreviewTimer()
 
       if (routeSource === 'preview' && userLat === null) {
@@ -405,16 +988,7 @@ function requestRoute(lat, lon, force, preview) {
         userLon = r.pts[0][1]
       }
 
-      const label = (r.dest || destName || 'rute').slice(0, 34)
-      route.configKey = r.configKey || ''
-      setText(
-        routeLabel,
-        (routeSource === 'preview' ? 'PREVIEW | ' : '') +
-          label +
-          ' | ' +
-          (r.totalM / 1000).toFixed(1) +
-          ' km'
-      )
+      mapRadius = 300
       setStage('done', r.pts.length + ' pts')
       updateNext()
       redraw()
@@ -422,6 +996,8 @@ function requestRoute(lat, lon, force, preview) {
     })
     .catch((e) => {
       routePending = false
+      offRoute = false
+      offRouteSince = 0
       setStage('error', 'timeout')
       console.log(TAG, 'route request failed', e && (e.message || e))
     })
@@ -442,6 +1018,12 @@ function retryAll() {
   dbg('TAP retry')
   routePending = false
   lastRouteAttempt = 0
+  offRoute = false
+  offRouteSince = 0
+  arrived = false
+  routeBehind = false
+  behindSince = 0
+  setWarn('')
 
   if (!messageBuilder) {
     setupMessaging(pageLogger)
@@ -482,7 +1064,7 @@ function setupMessaging(logger) {
           dbg('config changed')
           configDirty = true
           requestDest().then(() => {
-            if (!configDirty) return
+            if (routePending) return
             configDirty = false
             if (userLat !== null) {
               requestRoute(userLat, userLon, true, false)
@@ -503,9 +1085,12 @@ function setupMessaging(logger) {
 
     messageBuilder.connect(() => {
       setStage('link')
-      setTimeout(retryShake, 2000)
-      setTimeout(retryShake, 5000)
-      setTimeout(retryShake, 9000)
+      setTimeout(() => {
+        if (stage === 'link' || stage === 'status') retryShake()
+      }, 2500)
+      setTimeout(() => {
+        if (stage === 'link' || stage === 'status') retryShake()
+      }, 6000)
     })
 
     setTimeout(() => {
@@ -553,17 +1138,33 @@ DataWidget({
 
     try {
       canvas = hmUI.createWidget(hmUI.widget.CANVAS, { x: 0, y: 0, w: W, h: H })
-      drawArrow()
-      canvas.addEventListener(hmUI.event.CLICK_UP, () => retryAll())
+      drawArrowPlaceholder()
+      canvas.addEventListener(hmUI.event.CLICK_UP, (info) => {
+        const x = info && typeof info.x === 'number' ? info.x : -1
+        const y = info && typeof info.y === 'number' ? info.y : -1
+
+        if (x > W - 90 && y >= 60 && y <= 150) {
+          cycleViewMode()
+          return
+        }
+        if (x > W - 60 && y > 216 && y < 300) {
+          if (y < 258) zoomBy(0.75)
+          else zoomBy(1.35)
+          return
+        }
+        if (!route || stage === 'error' || stage === 'route-timeout' || stage === 'side-fail') {
+          retryAll()
+        }
+      })
     } catch (e) {
       console.log(TAG, 'canvas failed', e && e.message)
     }
 
     try {
       hmUI.createWidget(hmUI.widget.TEXT, {
-        x: 0, y: px(18), w: W, h: px(28),
+        x: 0, y: px(14), w: W, h: px(26),
         text: 'BikeNav EXT',
-        color: 0xffffff, text_size: px(22),
+        color: 0xffffff, text_size: px(21),
         align_h: hmUI.align.CENTER_H,
         align_v: hmUI.align.CENTER_V
       })
@@ -573,9 +1174,9 @@ DataWidget({
 
     try {
       routeLabel = hmUI.createWidget(hmUI.widget.TEXT, {
-        x: px(8), y: px(46), w: W - px(16), h: px(26),
+        x: px(8), y: px(42), w: W - px(16), h: px(26),
         text: 'tujuan belum diset di HP',
-        color: 0x9fb3c8, text_size: px(15),
+        color: 0x9fb3c8, text_size: px(14),
         align_h: hmUI.align.CENTER_H,
         align_v: hmUI.align.CENTER_V
       })
@@ -585,11 +1186,12 @@ DataWidget({
 
     try {
       nextLabel = hmUI.createWidget(hmUI.widget.TEXT, {
-        x: px(8), y: px(306), w: W - px(16), h: px(44),
+        x: px(78), y: px(300), w: W - px(86), h: px(44),
         text: 'menunggu rute',
-        color: 0xffffff, text_size: px(19),
-        align_h: hmUI.align.CENTER_H,
-        align_v: hmUI.align.CENTER_V
+        color: 0xffffff, text_size: px(17),
+        align_h: hmUI.align.LEFT,
+        align_v: hmUI.align.CENTER_V,
+        text_style: hmUI.text_style.WRAP
       })
     } catch (e) {
       console.log(TAG, 'next label failed', e && e.message)
@@ -597,9 +1199,9 @@ DataWidget({
 
     try {
       gpsLabel = hmUI.createWidget(hmUI.widget.TEXT, {
-        x: 0, y: px(354), w: W, h: px(22),
+        x: 0, y: px(350), w: W, h: px(22),
         text: 'GPS idle',
-        color: 0x9fb3c8, text_size: px(14),
+        color: 0x9fb3c8, text_size: px(13),
         align_h: hmUI.align.CENTER_H,
         align_v: hmUI.align.CENTER_V
       })
@@ -609,9 +1211,9 @@ DataWidget({
 
     try {
       debugLabel = hmUI.createWidget(hmUI.widget.TEXT, {
-        x: px(8), y: px(380), w: W - px(16), h: px(66),
+        x: px(8), y: px(374), w: W - px(16), h: px(34),
         text: '',
-        color: 0xffd166, text_size: px(11),
+        color: 0xffd166, text_size: px(9),
         align_h: hmUI.align.LEFT,
         align_v: hmUI.align.TOP,
         text_style: hmUI.text_style.WRAP
@@ -621,6 +1223,7 @@ DataWidget({
     }
 
     startGps(logger)
+    startCompass(logger)
     setupMessaging(logger)
     readSportData()
     speedTimer = setInterval(readSportData, 3000)
@@ -634,6 +1237,15 @@ DataWidget({
       if (geo) geo.start()
     } catch (e) {
       console.log(TAG, 'resume gps failed', e && e.message)
+    }
+    if (!compass && compassAvailable) {
+      startCompass(pageLogger || log.getLogger(TAG))
+    } else if (compass) {
+      try {
+        compass.start()
+      } catch (e) {
+        console.log(TAG, 'resume compass failed', e && e.message)
+      }
     }
     readSportData()
     if (route) {
@@ -656,10 +1268,12 @@ DataWidget({
 
   onPause() {
     console.log(TAG, 'onPause')
+    stopCompass()
   },
 
   onDestroy() {
     console.log(TAG, 'onDestroy')
+    stopCompass()
     clearPreviewTimer()
     if (watchdogTimer) {
       clearTimeout(watchdogTimer)
