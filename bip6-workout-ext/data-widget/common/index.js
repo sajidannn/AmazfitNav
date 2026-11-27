@@ -66,6 +66,7 @@ let behindSince = 0
 let warnText = ''
 let zoomOverrideUntil = 0
 let lastRedrawAt = 0
+let lastDrawnHeading = -999
 let mapData = null
 let mapKey = ''
 let mapPending = false
@@ -204,7 +205,9 @@ function activeHeading() {
 }
 
 function setWarn(text) {
+  if (text === warnText) return
   warnText = text
+  redrawThrottled()
 }
 
 function updateHeadingUi() {
@@ -267,7 +270,12 @@ function onCompassChange() {
       compassHeading = null
     }
     updateHeadingUi()
-    redrawThrottled()
+    if (
+      compassHeading !== null &&
+      Math.abs(angleDiff(compassHeading, lastDrawnHeading)) >= 1.5
+    ) {
+      redrawThrottled()
+    }
   } catch (e) {
     compassHeading = null
     compassCalibrated = false
@@ -332,7 +340,7 @@ function cycleViewMode() {
 
 function redrawThrottled() {
   const now = Date.now()
-  if (now - lastRedrawAt < 200) return
+  if (now - lastRedrawAt < 150) return
   lastRedrawAt = now
   redraw()
 }
@@ -433,26 +441,25 @@ function startGps(logger) {
   }
 }
 
-function project(lat, lon, lat0, lon0) {
+function makeProjector(lat0, lon0, rotation) {
   const mPerPx = (2 * mapRadius) / H
-  const east =
-    (((lon - lon0) * Math.PI) / 180) * 6371000 * Math.cos((lat0 * Math.PI) / 180)
-  const north = (((lat - lat0) * Math.PI) / 180) * 6371000
-
-  let x = east / mPerPx
-  let y = -north / mPerPx
-
-  if (mapRotation) {
-    const rad = (-mapRotation * Math.PI) / 180
-    const cos = Math.cos(rad)
-    const sin = Math.sin(rad)
-    const xr = x * cos - y * sin
-    const yr = x * sin + y * cos
-    x = xr
-    y = yr
+  const kx = ((Math.PI / 180) * 6371000 * Math.cos((lat0 * Math.PI) / 180)) / mPerPx
+  const ky = ((Math.PI / 180) * 6371000) / mPerPx
+  const rad = (-rotation * Math.PI) / 180
+  return {
+    lat0,
+    lon0,
+    kx,
+    ky,
+    cos: Math.cos(rad),
+    sin: Math.sin(rad)
   }
+}
 
-  return [W / 2 + x, H / 2 + y]
+function projectWith(lat, lon, p) {
+  const dx = (lon - p.lon0) * p.kx
+  const dy = -(lat - p.lat0) * p.ky
+  return [W / 2 + dx * p.cos - dy * p.sin, H / 2 + dx * p.sin + dy * p.cos]
 }
 
 function drawArrowPlaceholder() {
@@ -688,39 +695,26 @@ function redraw() {
     } else {
       mapRotation = 0
     }
+    lastDrawnHeading = heading !== null ? heading : -999
 
-    drawMapBackground()
+    const proj = makeProjector(userLat, userLon, mapRotation)
+    drawMapBackground(proj)
 
-    const projected = []
+    const routePts = []
     for (let i = 0; i < route.pts.length; i++) {
       const p = route.pts[i]
-      const s = project(p[0], p[1], userLat, userLon)
-      projected.push(s)
+      const s = projectWith(p[0], p[1], proj)
+      routePts.push({ x: s[0], y: s[1] })
     }
 
     canvas.setPaint({ color: 0x0b1220, line_width: px(13) })
-    for (let i = 1; i < projected.length; i++) {
-      canvas.drawLine({
-        x1: projected[i - 1][0],
-        y1: projected[i - 1][1],
-        x2: projected[i][0],
-        y2: projected[i][1]
-      })
-    }
-
+    canvas.strokePoly({ data_array: routePts })
     canvas.setPaint({ color: 0x2ea8ff, line_width: px(7) })
-    for (let i = 1; i < projected.length; i++) {
-      canvas.drawLine({
-        x1: projected[i - 1][0],
-        y1: projected[i - 1][1],
-        x2: projected[i][0],
-        y2: projected[i][1]
-      })
-    }
+    canvas.strokePoly({ data_array: routePts })
 
-    const dest = projected[projected.length - 1]
-    if (dest && dest[0] > -40 && dest[0] < W + 40 && dest[1] > -40 && dest[1] < H + 40) {
-      canvas.drawCircle({ center_x: dest[0], center_y: dest[1], radius: px(8), color: 0xff5a5f })
+    const dest = routePts[routePts.length - 1]
+    if (dest && dest.x > -40 && dest.x < W + 40 && dest.y > -40 && dest.y < H + 40) {
+      canvas.drawCircle({ center_x: dest.x, center_y: dest.y, radius: px(8), color: 0xff5a5f })
     }
 
     drawUserArrow()
@@ -787,7 +781,10 @@ function parseMapFlat(arr, isPoly) {
     if (isPoly) {
       const w = haversine(minLat, minLon, minLat, maxLon)
       const h = haversine(minLat, minLon, maxLat, minLon)
-      if (w * h < 250) continue
+      if (w * h < 2000) continue
+    } else {
+      const diag = haversine(minLat, minLon, maxLat, maxLon)
+      if (diag < 25) continue
     }
     out.push({ c: cls, p, bb: [minLat, minLon, maxLat, maxLon] })
   }
@@ -888,11 +885,11 @@ function bbHit(bb, view) {
   return !(bb[2] < view[0] || bb[0] > view[2] || bb[3] < view[1] || bb[1] > view[3])
 }
 
-function drawMapBackground() {
+function drawMapBackground(proj) {
   if (!mapData || userLat === null || userLon === null) return
 
-  const latD = (mapRadius * 1.6) / 111320
-  const lonD = (mapRadius * 1.6) / (111320 * Math.cos((userLat * Math.PI) / 180))
+  const latD = (mapRadius * 1.35) / 111320
+  const lonD = (mapRadius * 1.35) / (111320 * Math.cos((userLat * Math.PI) / 180))
   const view = [userLat - latD, userLon - lonD, userLat + latD, userLon + lonD]
 
   for (let i = 0; i < mapPolys.length; i++) {
@@ -905,7 +902,7 @@ function drawMapBackground() {
     let minY = 1e9
     let maxY = -1e9
     for (let k = 0; k < f.p.length; k++) {
-      const q = project(f.p[k][0], f.p[k][1], userLat, userLon)
+      const q = projectWith(f.p[k][0], f.p[k][1], proj)
       arr.push({ x: q[0], y: q[1] })
       if (q[0] < minX) minX = q[0]
       if (q[0] > maxX) maxX = q[0]
@@ -932,7 +929,7 @@ function drawMapBackground() {
       if (!bbHit(f.bb, view)) continue
       const arr = []
       for (let k = 0; k < f.p.length; k++) {
-        const q = project(f.p[k][0], f.p[k][1], userLat, userLon)
+        const q = projectWith(f.p[k][0], f.p[k][1], proj)
         arr.push({ x: q[0], y: q[1] })
       }
       if (arr.length === 2) {

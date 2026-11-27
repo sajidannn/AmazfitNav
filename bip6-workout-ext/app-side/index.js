@@ -369,8 +369,8 @@ async function buildMapData(pts, key) {
 
   dbg('map tiles ' + tiles.length + ' z' + z)
 
-  const minLine = z >= 14 ? 18 : z === 13 ? 28 : 45
-  const minPoly = z >= 14 ? 25 : z === 13 ? 35 : 55
+  const minLine = z >= 14 ? 24 : z === 13 ? 34 : 50
+  const minPoly = z >= 14 ? 32 : z === 13 ? 45 : 60
   const lines = []
   const polys = []
   const lineClasses = {
@@ -378,8 +378,7 @@ async function buildMapData(pts, key) {
     trunk: 1,
     primary: 1,
     secondary: 2,
-    tertiary: 2,
-    minor: 3
+    tertiary: 2
   }
   const waterClasses = { river: 10, lake: 10, pond: 10, ocean: 10 }
   const landClasses = {
@@ -388,8 +387,7 @@ async function buildMapData(pts, key) {
     park: 11,
     forest: 12,
     meadow: 11,
-    recreation_ground: 11,
-    pitch: 13
+    recreation_ground: 11
   }
 
   function addTile(tile, tx, ty) {
@@ -438,6 +436,22 @@ async function buildMapData(pts, key) {
           if (!near) continue
           const simp = simplifyGeo(coords, isPoly ? minPoly : minLine, isPoly)
           if (simp.length < (isPoly ? 3 : 2)) continue
+          if (isPoly) {
+            let pMinLat = 90
+            let pMinLon = 180
+            let pMaxLat = -90
+            let pMaxLon = -180
+            for (let k = 0; k < simp.length; k++) {
+              const p = simp[k]
+              if (p[0] < pMinLat) pMinLat = p[0]
+              if (p[0] > pMaxLat) pMaxLat = p[0]
+              if (p[1] < pMinLon) pMinLon = p[1]
+              if (p[1] > pMaxLon) pMaxLon = p[1]
+            }
+            const w = haversine([pMinLat, pMinLon], [pMinLat, pMaxLon])
+            const h = haversine([pMinLat, pMinLon], [pMaxLat, pMinLon])
+            if (w * h < 2500) continue
+          }
           const arr = [cls, simp.length]
           for (let k = 0; k < simp.length; k++) {
             arr.push(Math.round(simp[k][0] * 1e5), Math.round(simp[k][1] * 1e5))
