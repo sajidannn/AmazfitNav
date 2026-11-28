@@ -1,22 +1,17 @@
 const APP_TITLE = 'BikeNav EXT'
-const APP_SUB = 'Rencanakan rute sepeda untuk jam.'
+const APP_SUB = 'Rencanakan rute sepeda, lalu navigasi langsung di jam.'
 const PICKER_BASE = 'https://sajidannn.github.io/AmazfitNav/map-picker/'
 
-const COLOR = {
-  text: '#111827',
-  sub: '#6b7280',
-  faint: '#94a3b8',
-  line: '#e5e7eb',
-  card: '#ffffff',
-  soft: '#f8fafc',
-  primary: '#1f6feb',
-  primaryText: '#ffffff',
-  ok: '#047857',
-  warn: '#b45309',
-  error: '#b91c1c',
-  busy: '#1d4ed8',
-  idle: '#475569'
-}
+const NAVY = '#0f172a'
+const GOLD = '#f5b942'
+const GOLD_INK = '#1a1206'
+const BLUE = '#1f6feb'
+const INK = '#0f172a'
+const SUB = '#64748b'
+const FAINT = '#94a3b8'
+const LINE = '#e2e8f0'
+const CARD = '#ffffff'
+const SOFT = '#f8fafc'
 
 function km(m) {
   if (!isFinite(m) || m < 0) return '-'
@@ -49,29 +44,21 @@ function parseCoords(text) {
   const lon = Number(m[2])
   if (!isFinite(lat) || !isFinite(lon)) return null
   if (lat < -90 || lat > 90 || lon < -180 || lon > 180) return null
-  return {
-    lat,
-    lon,
-    text: lat.toFixed(6) + ',' + lon.toFixed(6)
-  }
+  return { lat, lon, text: lat.toFixed(6) + ',' + lon.toFixed(6) }
 }
 
 function parseInput(text) {
   const raw = (text || '').trim()
   if (!raw) return { origin: '', dest: '', ok: false, combined: false }
-
   const parts = raw.split('|')
   if (parts.length === 2) {
-    const origin = parts[0].trim()
-    const dest = parts[1].trim()
     return {
-      origin,
-      dest,
-      ok: !!dest,
+      origin: parts[0].trim(),
+      dest: parts[1].trim(),
+      ok: !!parts[1].trim(),
       combined: true
     }
   }
-
   return { origin: '', dest: raw, ok: true, combined: false }
 }
 
@@ -91,10 +78,9 @@ function coordMapUrl(coord) {
 }
 
 function pickerUrl(originText, destText, title) {
-  const params = ['v=3']
+  const params = ['v=4']
   const origin = parseCoords(originText)
   const dest = parseCoords(destText)
-
   if (origin) params.push('start=' + encodeURIComponent(origin.text))
   if (dest) {
     params.push('dest=' + encodeURIComponent(dest.text))
@@ -102,7 +88,6 @@ function pickerUrl(originText, destText, title) {
     params.push('q=' + encodeURIComponent(destText.slice(0, 120)))
   }
   if (title) params.push('title=' + encodeURIComponent(title.slice(0, 80)))
-
   return PICKER_BASE + '?' + params.join('&')
 }
 
@@ -118,43 +103,83 @@ function previewMeta(p) {
   } else {
     bits.push('Titik tujuan')
   }
-
-  if (p.origin) {
-    bits.push(p.originSource === 'watch' ? 'awal jam terakhir' : 'awal dari peta')
-  } else {
-    bits.push('awal GPS jam')
-  }
-
+  bits.push(p.origin ? (p.originSource === 'watch' ? 'awal jam terakhir' : 'awal dari peta') : 'awal GPS jam')
   if (p.updated) bits.push('diperbarui ' + hhmm(p.updated))
   return bits.join(' · ')
 }
 
 function statusTheme(kind) {
-  if (kind === 'ok') {
-    return { bg: '#ecfdf5', border: '#a7f3d0', color: COLOR.ok }
-  }
-  if (kind === 'warn') {
-    return { bg: '#fffbeb', border: '#fde68a', color: COLOR.warn }
-  }
-  if (kind === 'error') {
-    return { bg: '#fef2f2', border: '#fecaca', color: COLOR.error }
-  }
-  if (kind === 'busy') {
-    return { bg: '#eff6ff', border: '#bfdbfe', color: COLOR.busy }
-  }
-  return { bg: COLOR.soft, border: COLOR.line, color: COLOR.idle }
+  if (kind === 'ok') return { bg: '#ecfdf5', border: '#a7f3d0', color: '#047857', dot: '#22c55e' }
+  if (kind === 'warn') return { bg: '#fffbeb', border: '#fde68a', color: '#b45309', dot: '#f5b942' }
+  if (kind === 'error') return { bg: '#fef2f2', border: '#fecaca', color: '#b91c1c', dot: '#ef4444' }
+  if (kind === 'busy') return { bg: '#eff6ff', border: '#bfdbfe', color: '#1d4ed8', dot: '#3b82f6' }
+  return { bg: SOFT, border: LINE, color: '#475569', dot: '#94a3b8' }
 }
 
-function storageHas(store, key) {
-  try {
-    if (typeof store.toObject === 'function') {
-      const all = store.toObject()
-      return Object.prototype.hasOwnProperty.call(all, key)
-    }
-  } catch (e) {
-    // ignore
-  }
-  return !!store.getItem(key)
+function sectionLabel(text) {
+  return View(
+    {
+      style: {
+        display: 'flex',
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: '8px'
+      }
+    },
+    [
+      View({
+        style: {
+          width: '4px',
+          height: '15px',
+          borderRadius: '2px',
+          backgroundColor: GOLD
+        }
+      }),
+      Text(
+        {
+          style: {
+            fontSize: '13px',
+            fontWeight: '800',
+            color: INK,
+            letterSpacing: '0.02em'
+          }
+        },
+        text
+      )
+    ]
+  )
+}
+
+function clearButton(onClick) {
+  return View({ style: { width: '72px' } }, [
+    Button({
+      label: 'Hapus',
+      color: 'secondary',
+      style: {
+        borderRadius: '8px',
+        fontSize: '11px',
+        padding: '5px 6px'
+      },
+      onClick: onClick
+    })
+  ])
+}
+
+function card(children) {
+  return View(
+    {
+      style: {
+        display: 'flex',
+        flexDirection: 'column',
+        gap: '8px',
+        padding: '12px',
+        borderRadius: '14px',
+        border: '1px solid ' + LINE,
+        backgroundColor: CARD
+      }
+    },
+    children
+  )
 }
 
 AppSettingsPage({
@@ -164,18 +189,21 @@ AppSettingsPage({
     const savedDest = (store.getItem('destQuery') || '').trim()
     const savedOrigin = (store.getItem('originQuery') || '').trim()
 
-    const coordText = storageHas(store, 'coordText')
-      ? store.getItem('coordText') || ''
-      : savedDest
-        ? savedOrigin
-          ? savedOrigin + ' | ' + savedDest
-          : savedDest
-        : ''
+    if (store.getItem('draftReady') !== '1') {
+      const existing = store.getItem('coordText')
+      if (!existing) {
+        store.setItem(
+          'coordText',
+          savedDest ? (savedOrigin ? savedOrigin + ' | ' + savedDest : savedDest) : ''
+        )
+      }
+      const existingTitle = store.getItem('titleText')
+      if (!existingTitle) store.setItem('titleText', savedTitle)
+      store.setItem('draftReady', '1')
+    }
 
-    const titleText = storageHas(store, 'titleText')
-      ? store.getItem('titleText') || ''
-      : savedTitle
-
+    const coordText = store.getItem('coordText') || ''
+    const titleText = store.getItem('titleText') || ''
     const draft = parseInput(coordText)
     const dirty =
       (draft.origin || '') !== savedOrigin ||
@@ -200,8 +228,8 @@ AppSettingsPage({
         : 'Isi tujuan lalu simpan rute.'
       statusKind = savedDest ? 'ok' : 'idle'
     }
-
     const st = statusTheme(statusKind)
+
     const draftCoord = parseCoords(draft.dest)
     const fallbackUrl = !preview || !preview.url ? coordMapUrl(draftCoord) : ''
     const mapUrl = preview && preview.url ? preview.url : fallbackUrl
@@ -246,24 +274,13 @@ AppSettingsPage({
     if (gDest && gOrigin) {
       gmapsUrl =
         'https://www.google.com/maps/dir/?api=1&origin=' +
-        gOrigin.lat +
-        ',' +
-        gOrigin.lon +
-        '&destination=' +
-        gDest.lat +
-        ',' +
-        gDest.lon +
+        gOrigin.lat + ',' + gOrigin.lon +
+        '&destination=' + gDest.lat + ',' + gDest.lon +
         '&travelmode=bicycling'
     } else if (gDest) {
-      gmapsUrl =
-        'https://www.google.com/maps/search/?api=1&query=' +
-        gDest.lat +
-        ',' +
-        gDest.lon
+      gmapsUrl = 'https://www.google.com/maps/search/?api=1&query=' + gDest.lat + ',' + gDest.lon
     } else if (draft.dest) {
-      gmapsUrl =
-        'https://www.google.com/maps/search/?api=1&query=' +
-        encodeURIComponent(draft.dest)
+      gmapsUrl = 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(draft.dest)
     }
 
     const picker = pickerUrl(draft.origin, draft.dest, titleText)
@@ -271,73 +288,100 @@ AppSettingsPage({
     return View(
       {
         style: {
-          padding: '16px',
+          padding: '14px',
           display: 'flex',
           flexDirection: 'column',
-          gap: '10px',
+          gap: '12px',
           maxWidth: '520px',
           margin: '0 auto'
         }
       },
       [
-        Text(
-          {
-            style: {
-              fontSize: '20px',
-              fontWeight: '700',
-              color: COLOR.text
-            }
-          },
-          APP_TITLE
-        ),
-        Text(
-          {
-            style: {
-              fontSize: '12px',
-              color: COLOR.sub,
-              marginTop: '-6px'
-            }
-          },
-          APP_SUB
-        ),
-
-        TextInput({
-          label: 'Judul rute (opsional)',
-          value: titleText,
-          placeholder: 'Contoh: Rumah ke kantor',
-          maxLength: 80,
-          onChange: (val) => {
-            store.setItem('titleText', val || '')
-          }
-        }),
-        Text(
-          {
-            style: {
-              fontSize: '10px',
-              color: COLOR.faint,
-              marginTop: '-6px'
-            }
-          },
-          'Dipakai sebagai nama rute saat rute disiapkan di jam.'
-        ),
-
-        Text(
-          {
-            style: {
-              fontSize: '12px',
-              fontWeight: '700',
-              color: '#374151'
-            }
-          },
-          'Pratinjau rute'
-        ),
+        // Header berwarna
         View(
           {
             style: {
-              border: '1px solid ' + COLOR.line,
-              borderRadius: '12px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '5px',
+              padding: '14px',
+              borderRadius: '16px',
+              backgroundColor: NAVY
+            }
+          },
+          [
+            View(
+              {
+                style: {
+                  display: 'flex',
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'space-between'
+                }
+              },
+              [
+                Text(
+                  { style: { fontSize: '22px', fontWeight: '800', color: '#ffffff' } },
+                  APP_TITLE
+                ),
+                View(
+                  {
+                    style: {
+                      padding: '3px 8px',
+                      borderRadius: '6px',
+                      backgroundColor: GOLD
+                    }
+                  },
+                  [
+                    Text(
+                      { style: { fontSize: '9px', fontWeight: '800', color: GOLD_INK } },
+                      'RUTE SEPEDA'
+                    )
+                  ]
+                )
+              ]
+            ),
+            Text({ style: { fontSize: '12px', color: '#94a3b8' } }, APP_SUB)
+          ]
+        ),
+
+        // Judul rute
+        card([
+          View(
+            {
+              style: {
+                display: 'flex',
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'space-between'
+              }
+            },
+            [
+              sectionLabel('Judul rute'),
+              clearButton(() => store.setItem('titleText', ''))
+            ]
+          ),
+          TextInput({
+            value: titleText,
+            placeholder: 'Contoh: Rumah ke kantor',
+            maxLength: 80,
+            onChange: (val) => store.setItem('titleText', val || '')
+          }),
+          Text(
+            { style: { fontSize: '10px', color: FAINT } },
+            'Opsional · dipakai sebagai nama rute saat disiapkan di jam.'
+          )
+        ]),
+
+        // Pratinjau
+        sectionLabel('Pratinjau rute'),
+        View(
+          {
+            style: {
+              border: '1px solid ' + LINE,
+              borderRadius: '14px',
               overflow: 'hidden',
-              backgroundColor: COLOR.card
+              backgroundColor: CARD
             }
           },
           [
@@ -364,28 +408,16 @@ AppSettingsPage({
                       alignItems: 'center',
                       justifyContent: 'center',
                       gap: '4px',
-                      backgroundColor: '#f1f5f9'
+                      backgroundColor: '#eef2f7'
                     }
                   },
                   [
                     Text(
-                      {
-                        style: {
-                          fontSize: '14px',
-                          fontWeight: '600',
-                          color: '#475569'
-                        }
-                      },
+                      { style: { fontSize: '14px', fontWeight: '700', color: '#334155' } },
                       'Peta pratinjau'
                     ),
                     Text(
-                      {
-                        style: {
-                          fontSize: '11px',
-                          color: '#64748b',
-                          textAlign: 'center'
-                        }
-                      },
+                      { style: { fontSize: '11px', color: SUB, textAlign: 'center' } },
                       'Pilih titik tujuan lalu simpan rute.'
                     )
                   ]
@@ -393,44 +425,43 @@ AppSettingsPage({
             View(
               {
                 style: {
-                  padding: '10px 12px',
+                  padding: '11px 12px',
                   display: 'flex',
                   flexDirection: 'column',
-                  gap: '3px'
+                  gap: '4px',
+                  borderTop: '1px solid ' + LINE
                 }
               },
               [
-                Text(
+                View(
                   {
                     style: {
-                      fontSize: '13px',
-                      fontWeight: '600',
-                      color: COLOR.text
+                      padding: '2px 7px',
+                      borderRadius: '5px',
+                      backgroundColor: '#fef3c7',
+                      alignSelf: 'flex-start'
                     }
                   },
+                  [
+                    Text(
+                      { style: { fontSize: '9px', fontWeight: '800', color: '#92400e' } },
+                      'PETA RUTE'
+                    )
+                  ]
+                ),
+                Text(
+                  { style: { fontSize: '16px', fontWeight: '800', color: INK } },
                   previewTitle
                 ),
                 Text(
-                  {
-                    style: {
-                      fontSize: '11px',
-                      color: COLOR.sub,
-                      lineHeight: '16px'
-                    }
-                  },
+                  { style: { fontSize: '11px', color: SUB, lineHeight: '16px' } },
                   previewSub
                 ),
                 Link(
                   { source: gmapsUrl },
                   Text(
-                    {
-                      style: {
-                        fontSize: '11px',
-                        color: COLOR.primary,
-                        marginTop: '3px'
-                      }
-                    },
-                    'Buka di Google Maps'
+                    { style: { fontSize: '12px', fontWeight: '700', color: BLUE, marginTop: '2px' } },
+                    'Buka di Google Maps →'
                   )
                 )
               ]
@@ -438,118 +469,100 @@ AppSettingsPage({
           ]
         ),
 
-        Text(
-          {
-            style: {
-              fontSize: '12px',
-              fontWeight: '700',
-              color: '#374151'
-            }
-          },
-          'Tujuan'
-        ),
-        View(
-          {
-            style: {
-              display: 'flex',
-              flexDirection: 'row',
-              gap: '8px',
-              alignItems: 'center'
-            }
-          },
-          [
-            View(
-              {
-                style: {
-                  width: '124px',
-                  flexShrink: 0
-                }
-              },
-              [
-                Link(
-                  { source: picker },
-                  View(
-                    {
-                      style: {
-                        width: '100%',
-                        backgroundColor: COLOR.primary,
-                        borderRadius: '8px',
-                        padding: '11px 8px',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center'
-                      }
-                    },
-                    [
-                      Text(
-                        {
-                          style: {
-                            fontSize: '13px',
-                            fontWeight: '600',
-                            color: COLOR.primaryText,
-                            textAlign: 'center'
-                          }
-                        },
-                        'Pilih di peta'
-                      )
-                    ]
+        // Tujuan
+        card([
+          View(
+            {
+              style: {
+                display: 'flex',
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'space-between'
+              }
+            },
+            [
+              sectionLabel('Tujuan'),
+              clearButton(() => store.setItem('coordText', ''))
+            ]
+          ),
+          View(
+            {
+              style: {
+                display: 'flex',
+                flexDirection: 'row',
+                gap: '8px',
+                alignItems: 'center'
+              }
+            },
+            [
+              View(
+                { style: { width: '112px', flexShrink: 0 } },
+                [
+                  Link(
+                    { source: picker },
+                    View(
+                      {
+                        style: {
+                          width: '100%',
+                          backgroundColor: BLUE,
+                          borderRadius: '10px',
+                          padding: '11px 6px',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center'
+                        }
+                      },
+                      [
+                        Text(
+                          {
+                            style: {
+                              fontSize: '13px',
+                              fontWeight: '700',
+                              color: '#ffffff',
+                              textAlign: 'center'
+                            }
+                          },
+                          'Pilih di peta'
+                        )
+                      ]
+                    )
                   )
-                )
-              ]
-            ),
-            View(
-              {
-                style: {
-                  flex: '1'
-                }
-              },
-              [
-                TextInput({
-                  value: coordText,
-                  placeholder: 'Tempel hasil peta / nama tempat',
-                  maxLength: 500,
-                  onChange: (val) => {
-                    store.setItem('coordText', val || '')
-                  }
-                })
-              ]
-            )
-          ]
-        ),
-        Text(
-          {
-            style: {
-              fontSize: '10px',
-              color: COLOR.faint,
-              lineHeight: '15px'
-            }
-          },
-          'Di peta: geser pin ke tujuan lalu Salin. Bisa juga ketik nama tempat. Format titik awal + tujuan: "awal | tujuan".'
-        ),
+                ]
+              ),
+              View(
+                { style: { flex: '1' } },
+                [
+                  TextInput({
+                    value: coordText,
+                    placeholder: 'Tempel hasil peta / nama tempat',
+                    maxLength: 500,
+                    onChange: (val) => store.setItem('coordText', val || '')
+                  })
+                ]
+              )
+            ]
+          ),
+          Text(
+            { style: { fontSize: '10px', color: FAINT, lineHeight: '15px' } },
+            'Geser pin di peta lalu Salin. Bisa ketik nama tempat, atau "awal | tujuan".'
+          )
+        ]),
 
+        // Simpan
         Button({
           color: 'primary',
           label: 'Simpan rute',
           style: {
             width: '100%',
-            borderRadius: '10px',
-            fontSize: '15px',
-            padding: '12px',
-            marginTop: '2px'
+            borderRadius: '12px',
+            fontSize: '16px',
+            fontWeight: '700',
+            padding: '13px'
           },
           onClick: () => {
-            const raw = (
-              (storageHas(store, 'coordText')
-                ? store.getItem('coordText')
-                : coordText) || ''
-            ).trim()
-            const title = (
-              (storageHas(store, 'titleText')
-                ? store.getItem('titleText')
-                : titleText) || ''
-            ).trim()
-            const nonce =
-              String(Date.now()) + ':' + Math.random().toString(36).slice(2, 7)
+            const raw = (store.getItem('coordText') || '').trim()
+            const title = (store.getItem('titleText') || '').trim()
+            const nonce = String(Date.now()) + ':' + Math.random().toString(36).slice(2, 7)
 
             if (!raw) {
               store.setItem('titleText', title)
@@ -580,32 +593,36 @@ AppSettingsPage({
             store.setItem('saveNonce', nonce)
           }
         }),
-        Text(
-          {
-            style: {
-              fontSize: '10px',
-              color: COLOR.faint,
-              marginTop: '-4px'
-            }
-          },
-          'Rute dipakai jam saat aplikasi BikeNav dibuka.'
-        ),
 
+        // Status
         View(
           {
             style: {
-              padding: '9px 10px',
-              borderRadius: '8px',
+              display: 'flex',
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: '8px',
+              padding: '10px 12px',
+              borderRadius: '10px',
               backgroundColor: st.bg,
               border: '1px solid ' + st.border
             }
           },
           [
+            View({
+              style: {
+                width: '8px',
+                height: '8px',
+                borderRadius: '4px',
+                backgroundColor: st.dot,
+                flexShrink: 0
+              }
+            }),
             Text(
               {
                 style: {
-                  fontSize: '11px',
-                  fontWeight: '600',
+                  fontSize: '12px',
+                  fontWeight: '700',
                   color: st.color,
                   lineHeight: '16px'
                 }
@@ -620,10 +637,10 @@ AppSettingsPage({
             style: {
               fontSize: '9px',
               color: '#9ca3af',
-              marginTop: '2px'
+              textAlign: 'center'
             }
           },
-          'Peta jam: © OpenFreeMap · © OpenMapTiles · Data © OpenStreetMap contributors'
+          '© OpenFreeMap · © OpenMapTiles · Data © OpenStreetMap contributors'
         )
       ]
     )

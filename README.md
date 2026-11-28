@@ -76,9 +76,10 @@ Bip 6 memakai GPS **single-band**. Untuk fix yang cepat:
 
 - Rute sepeda dari HP (Nominatim + OSRM) dikirim lewat BLE
 - **Settings satu halaman**: judul opsional, pratinjau rute, tombol pilih titik,
-  kolom koordinat, dan tombol simpan
-- **Map Picker**: geser pin di tengah, cari tempat, lokasi saya, pratinjau rute
-  sepeda, lalu salin `awal | tujuan` ke Settings
+  kolom koordinat dengan tombol hapus, dan tombol simpan
+- **Map Picker**: panel bawah ringkas yang bisa dibuka/tutup, pin tujuan di tengah,
+  cari tempat, lokasi saya, pratinjau rute sepeda, tombol "Lihat rute",
+  lalu salin `awal | tujuan` ke Settings
 - Map-matching per segmen, progress, sisa jarak
 - Panah belokan, nama jalan, getar 100 m sebelum belokan
 - Deteksi off-route + reroute otomatis

@@ -20,7 +20,7 @@
       --blue: #60a5fa;
       --green: #22c55e;
       --red: #ef4444;
-      --sheet-h: 250px;
+      --sheet-h: 110px;
     }
     * { box-sizing: border-box; }
     html, body { margin: 0; height: 100%; overflow: hidden; background: var(--ink); }
@@ -148,7 +148,7 @@
     .zoom-btn { position: static; width: 40px; height: 40px; font-size: 22px; font-weight: 600; }
     #locateBtn:active, .zoom-btn:active { transform: scale(.95); }
 
-    /* Bottom sheet */
+    /* Bottom sheet — ringkas by default, bisa dibuka lewat handle */
     #sheet {
       position: fixed;
       left: 0;
@@ -158,111 +158,142 @@
       width: 100%;
       max-width: 560px;
       margin: 0 auto;
-      padding: 9px 16px calc(13px + env(safe-area-inset-bottom));
-      border-radius: 20px 20px 0 0;
+      padding: 7px 14px calc(10px + env(safe-area-inset-bottom));
+      border-radius: 18px 18px 0 0;
       background: var(--panel);
-      box-shadow: 0 -12px 36px rgba(15, 23, 42, .38);
-      max-height: 46vh;
+      box-shadow: 0 -10px 30px rgba(15, 23, 42, .4);
+      max-height: 150px;
       overflow-y: auto;
+      transition: max-height .22s ease;
     }
-    .handle {
-      width: 38px;
-      height: 4px;
-      margin: 0 auto 9px;
-      border-radius: 999px;
-      background: #334155;
-    }
-    .plan {
-      margin-bottom: 7px;
+    #sheet.expanded { max-height: 46vh; }
+    #handleBtn {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      width: 100%;
+      margin: 0 0 7px;
+      padding: 2px 0 3px;
+      border: 0;
+      background: none;
+      color: var(--muted);
       font-size: 10px;
       font-weight: 700;
-      color: var(--gold);
       letter-spacing: .03em;
+      cursor: pointer;
+      touch-action: none;
+    }
+    .handle-bar {
+      width: 34px;
+      height: 4px;
+      border-radius: 999px;
+      background: #334155;
+      transition: transform .2s ease;
+    }
+    #sheet.expanded .handle-bar { transform: rotate(0deg); }
+    #handleChevron { font-size: 12px; transition: transform .2s ease; }
+    #sheet.expanded #handleChevron { transform: rotate(180deg); }
+
+    .plan {
+      margin-bottom: 5px;
+      font-size: 10px;
+      font-weight: 800;
+      color: var(--gold);
+      letter-spacing: .04em;
       text-transform: uppercase;
     }
-    .sheet-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+    .sheet-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .sheet-left { min-width: 0; flex: 1; }
     .eyebrow {
       font-size: 9px;
-      font-weight: 700;
+      font-weight: 800;
       color: var(--muted);
       letter-spacing: .12em;
       text-transform: uppercase;
     }
     #destCoords {
-      margin-top: 2px;
-      font-size: 17px;
+      margin-top: 1px;
+      font-size: 14px;
       font-weight: 800;
       letter-spacing: -.01em;
       color: #fff;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
-    #placeName { margin-top: 2px; font-size: 11px; line-height: 1.35; color: #cbd5e1; }
+    #placeName { margin-top: 1px; font-size: 10px; color: #cbd5e1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    #routeInfo {
+      margin-top: 4px;
+      font-size: 11px;
+      line-height: 1.35;
+      color: var(--muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    #routeInfo.strong { color: #e2e8f0; font-weight: 700; }
     #startPill {
       flex-shrink: 0;
-      max-width: 145px;
-      padding: 5px 9px;
+      max-width: 120px;
+      padding: 4px 8px;
       border: 1px solid #334155;
       border-radius: 999px;
       background: #1e293b;
       color: var(--muted);
-      font-size: 10px;
+      font-size: 9px;
       font-weight: 700;
-      line-height: 1.3;
       text-align: right;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
     #startPill.ok { border-color: #166534; background: #052e16; color: #86efac; }
-    #routeInfo {
-      margin-top: 8px;
-      min-height: 16px;
-      font-size: 12px;
-      line-height: 1.4;
-      color: var(--muted);
-    }
-    #routeInfo.strong { color: #e2e8f0; font-weight: 600; }
-
+    .sheet-actions { display: flex; gap: 8px; margin-top: 8px; }
     #copyPrimary {
-      width: 100%;
-      height: 47px;
-      margin-top: 10px;
+      flex: 1;
+      height: 40px;
       border: 0;
-      border-radius: 12px;
+      border-radius: 10px;
       background: var(--gold);
       color: var(--gold-ink);
-      font-size: 14px;
+      font-size: 13px;
       font-weight: 800;
+      cursor: pointer;
+    }
+    #viewRoute {
+      width: 90px;
+      height: 40px;
+      border: 1px solid #334155;
+      border-radius: 10px;
+      background: #1e293b;
+      color: #e2e8f0;
+      font-size: 11px;
+      font-weight: 700;
       cursor: pointer;
     }
     #copyPrimary:disabled { background: #334155; color: #94a3b8; cursor: default; }
     #copyPrimary.success { background: var(--green); color: #052e16; }
-
-    .subactions {
-      display: flex;
-      align-items: center;
-      gap: 16px;
-      margin-top: 9px;
-      flex-wrap: wrap;
-    }
+    #sheetDetails { margin-top: 9px; }
+    .subactions { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
     .linkbtn {
       border: 0;
       padding: 0;
       background: none;
       color: var(--blue);
       font-size: 12px;
-      font-weight: 600;
+      font-weight: 700;
       text-decoration: none;
       cursor: pointer;
     }
     .linkbtn:disabled { color: var(--faint); cursor: default; }
-    .hint {
-      margin-top: 9px;
-      font-size: 10px;
-      line-height: 1.45;
-      color: var(--faint);
-    }
-    .attrib {
-      margin-top: 6px;
-      font-size: 9px;
-      color: #475569;
-    }
+    .hint { margin-top: 10px; font-size: 10px; line-height: 1.45; color: var(--faint); }
+    .attrib { margin-top: 6px; font-size: 9px; color: #475569; }
 
     #toast {
       position: fixed;
@@ -283,8 +314,8 @@
 
     @media (min-width: 700px) {
       #sheet { border-radius: 20px; bottom: 12px; left: 12px; right: 12px; width: auto; }
-      #locateBtn { bottom: calc(var(--sheet-h) + 26px); }
-      #zoomBtns { bottom: calc(var(--sheet-h) + 82px); }
+      #locateBtn { bottom: calc(var(--sheet-h) + 18px); }
+      #zoomBtns { bottom: calc(var(--sheet-h) + 70px); }
     }
   </style>
 </head>
@@ -323,30 +354,38 @@
   </div>
 
   <div id="sheet">
-    <div class="handle"></div>
+    <button id="handleBtn" type="button" aria-expanded="false" aria-controls="sheetDetails">
+      <span class="handle-bar"></span>
+      <span id="handleText">Detail</span>
+      <span id="handleChevron">⌃</span>
+    </button>
     <div id="planTitle" class="plan hidden"></div>
-    <div class="sheet-head">
-      <div>
+    <div class="sheet-top">
+      <div class="sheet-left">
         <div class="eyebrow">Tujuan</div>
         <div id="destCoords">-</div>
         <div id="placeName" class="hidden"></div>
+        <div id="routeInfo">Geser peta atau cari tempat untuk memilih tujuan.</div>
       </div>
       <div id="startPill">Awal: GPS jam</div>
     </div>
 
-    <div id="routeInfo">Geser peta atau cari tempat untuk memilih tujuan.</div>
-
-    <button id="copyPrimary" type="button" disabled>Pilih tujuan dulu</button>
-
-    <div class="subactions">
-      <button id="copyDestOnly" class="linkbtn hidden" type="button">Salin tujuan saja</button>
-      <a id="gmaps" class="linkbtn" href="https://www.google.com/maps" target="_blank" rel="noopener">Buka Gmaps</a>
+    <div class="sheet-actions">
+      <button id="copyPrimary" type="button" disabled>Pilih tujuan dulu</button>
+      <button id="viewRoute" type="button">Lihat rute</button>
     </div>
 
-    <div class="hint">
-      Aktifkan lokasi agar titik awal ikut tersalin. Setelah menyalin, buka Zepp → BikeNav EXT → tempel di kolom Tujuan, lalu Simpan rute.
+    <div id="sheetDetails" class="hidden">
+      <div class="subactions">
+        <button id="copyDestOnly" class="linkbtn hidden" type="button">Salin tujuan saja</button>
+        <a id="gmaps" class="linkbtn" href="https://www.google.com/maps" target="_blank" rel="noopener">Buka Gmaps</a>
+      </div>
+
+      <div class="hint">
+        Aktifkan lokasi agar titik awal ikut tersalin. Setelah menyalin, buka Zepp → BikeNav EXT → tempel di kolom Tujuan, lalu Simpan rute.
+      </div>
+      <div class="attrib">© OpenStreetMap contributors · routing OSRM</div>
     </div>
-    <div class="attrib">© OpenStreetMap contributors · routing OSRM</div>
   </div>
 
   <div id="toast" class="hidden"></div>
@@ -370,6 +409,10 @@
       var routeInfo = document.getElementById('routeInfo')
       var copyPrimary = document.getElementById('copyPrimary')
       var copyDestOnly = document.getElementById('copyDestOnly')
+      var viewRoute = document.getElementById('viewRoute')
+      var handleBtn = document.getElementById('handleBtn')
+      var handleText = document.getElementById('handleText')
+      var sheetDetails = document.getElementById('sheetDetails')
       var gmaps = document.getElementById('gmaps')
       var planTitle = document.getElementById('planTitle')
       var toastEl = document.getElementById('toast')
@@ -398,6 +441,18 @@
       var searchBusy = false
       var toastTimer = null
       var copyTimer = null
+      var routeBounds = null
+      var collapsed = true
+
+      function setCollapsed(next) {
+        collapsed = next
+        sheet.classList.toggle('expanded', !collapsed)
+        sheetDetails.classList.toggle('hidden', collapsed)
+        handleBtn.setAttribute('aria-expanded', String(!collapsed))
+        handleText.textContent = collapsed ? 'Detail' : 'Tutup'
+        setTimeout(syncSheetHeight, 0)
+        setTimeout(syncSheetHeight, 260)
+      }
 
       function parseCoord(value) {
         if (!value) return null
@@ -440,7 +495,7 @@
       }
 
       function syncSheetHeight() {
-        var h = sheet.offsetHeight || 250
+        var h = sheet.offsetHeight || 150
         document.documentElement.style.setProperty('--sheet-h', h + 'px')
       }
 
@@ -523,7 +578,7 @@
           gmaps.href = 'https://www.google.com/maps'
           return
         }
-        if (destChosen && start) {
+        if (destChosen && start && distance(start, dest) >= 30) {
           gmaps.href =
             'https://www.google.com/maps/dir/?api=1&origin=' +
             encodeURIComponent(fmt(start)) +
@@ -579,6 +634,19 @@
           map.removeLayer(routeLayer)
           routeLayer = null
         }
+        routeBounds = null
+      }
+
+      function fitRouteBounds() {
+        if (!start || !dest || distance(start, dest) < 30) {
+          showToast('Pilih tujuan yang berbeda dari titik awal.')
+          return
+        }
+        if (!routeBounds || !routeBounds.isValid()) routeBounds = L.latLngBounds([start, dest])
+        var top = sheet.offsetHeight + 30
+        var z = map.getBoundsZoom(routeBounds, false, L.point(40, top + 60))
+        map.setView(dest, Math.max(map.getMinZoom(), z - 1))
+        showToast('Zoom disesuaikan agar rute terlihat.')
       }
 
       function scheduleRoute() {
@@ -654,6 +722,7 @@
               lineCap: 'round'
             })
             routeLayer = L.layerGroup([casing, line]).addTo(map)
+            routeBounds = line.getBounds()
 
             var dur = minutes(route.duration)
             routeInfo.textContent =
@@ -702,6 +771,8 @@
             map.setView(dest, 16)
             resultsEl.classList.add('hidden')
             updateAll()
+            setCollapsed(true)
+            syncSheetHeight()
           })
           resultsEl.appendChild(btn)
         })
@@ -739,6 +810,7 @@
                 map.setView(dest, 16)
                 resultsEl.classList.add('hidden')
                 updateAll()
+                setCollapsed(true)
                 return
               }
             }
@@ -795,6 +867,7 @@
         destCoordsEl.textContent = fmt(dest)
         map.panTo(e.latlng)
         updateAll()
+        setCollapsed(true)
       })
 
       map.on('dragstart', function () {
@@ -818,6 +891,14 @@
         runSearch(searchInput.value, false)
       })
 
+      handleBtn.addEventListener('click', function () {
+        setCollapsed(!collapsed)
+      })
+
+      viewRoute.addEventListener('click', function () {
+        fitRouteBounds()
+      })
+
       document.getElementById('locateBtn').addEventListener('click', function () {
         var wasChosen = destChosen
         tryLocate(!wasChosen, false)
@@ -836,8 +917,8 @@
           showToast('Geser peta atau cari tempat dulu.')
           return
         }
-        var d = map.getCenter()
-        dest = L.latLng(d.lat, d.lng)
+        var c = map.getCenter()
+        dest = L.latLng(c.lat, c.lng)
         var includeStart = !!(start && dest.distanceTo(start) >= 30)
         var text = includeStart ? fmt(start) + ' | ' + fmt(dest) : fmt(dest)
         copyText(text, copyPrimary)
@@ -845,8 +926,8 @@
 
       copyDestOnly.addEventListener('click', function () {
         if (!destChosen) return
-        var d = map.getCenter()
-        dest = L.latLng(d.lat, d.lng)
+        var c = map.getCenter()
+        dest = L.latLng(c.lat, c.lng)
         copyText(fmt(dest), copyDestOnly)
       })
 
@@ -894,6 +975,7 @@
       }
 
       updateAll()
+      setCollapsed(true)
       syncSheetHeight()
       setTimeout(syncSheetHeight, 250)
 
