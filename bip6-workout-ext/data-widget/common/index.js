@@ -3,7 +3,6 @@ import { px, log } from '@zos/utils'
 import { getPackageInfo } from '@zos/app'
 import * as ble from '@zos/ble'
 import { Geolocation, Vibrator, VIBRATOR_SCENE_SHORT_STRONG, Compass, checkSensor, FREQ_MODE_NORMAL } from '@zos/sensor'
-import { getSportData } from '@zos/app-access'
 import { LocalStorage } from '@zos/storage'
 import { MessageBuilder } from '../../shared/message'
 
@@ -14,16 +13,14 @@ const DEBUG_MAX = 3
 
 let geo = null
 let geoListener = null
-let gnssListener = null
 let canvas = null
-let gpsLabel = null
 let routeLabel = null
 let statusLabel = null
 let nextLabel = null
+let streetLabel = null
 let debugLabel = null
 let messageBuilder = null
 let vibrator = null
-let speedTimer = null
 let previewTimer = null
 let watchdogTimer = null
 let pageLogger = null
@@ -38,9 +35,6 @@ let destName = ''
 let latestConfigKey = ''
 let userLat = null
 let userLon = null
-let gpsState = 'idle'
-let satText = '-'
-let speedText = '-'
 let stage = 'boot'
 let debugLines = []
 let mapRadius = 300
@@ -55,10 +49,8 @@ let compassHeading = null
 let compassCalibrated = false
 let compassAvailable = true
 let lastCompassAt = 0
-let compassText = 'C--'
 let gpsCourse = null
 let prevFix = null
-let gpsLineText = ''
 let viewMode = 'heading'
 let mapRotation = 0
 let currentBearing = 0
@@ -276,17 +268,6 @@ function setWarn(text) {
 function updateHeadingUi() {
   const heading = activeHeading()
 
-  if (compassHeading !== null) {
-    compassText = 'C' + (Math.round(compassHeading) % 360)
-  } else if (!compassAvailable) {
-    compassText = 'C n/a'
-  } else if (!compassCalibrated) {
-    compassText = 'C!'
-  } else {
-    compassText = 'C--'
-  }
-  updateGpsLine()
-
   if (
     route &&
     userLat !== null &&
@@ -319,6 +300,7 @@ function onCompassChange() {
   if (!compass) return
   try {
     compassCalibrated = !!compass.getStatus()
+    if (compassCalibrated && statusText === 'Kompas belum kalibrasi') setStatus('', 0)
     const raw = compass.getDirectionAngle()
     if (compassCalibrated && typeof raw === 'number' && isFinite(raw)) {
       const next = ((raw % 360) + 360) % 360
@@ -350,8 +332,8 @@ function startCompass(logger) {
   try {
     if (typeof checkSensor === 'function' && !checkSensor(Compass)) {
       compassAvailable = false
-      compassText = 'C n/a'
       dbg('compass n/a')
+      setStatus('Kompas tidak tersedia', 5000)
       return
     }
     compass = new Compass()
@@ -374,8 +356,8 @@ function startCompass(logger) {
     compassAvailable = false
     compass = null
     compassListener = null
-    compassText = 'C err'
     logger.log('compass failed', e && e.message)
+    setStatus('Kompas error', 5000)
   }
 }
 
@@ -416,20 +398,13 @@ function redrawThrottled() {
   redraw()
 }
 
-function updateGpsLine() {
-  const text = 'GPS ' + gpsState + ' | sat ' + satText + ' | ' + speedText + ' km/h | ' + compassText
-  if (text === gpsLineText && gpsLabel) return
-  gpsLineText = text
-  setText(gpsLabel, text)
-}
-
 function onGeoChange() {
   if (!geo) return
   try {
     if (geo.getStatus() === 'A') {
       userLat = geo.getLatitude()
       userLon = geo.getLongitude()
-      gpsState = 'OK'
+      if (statusText === 'Menunggu GPS...') setStatus('', 0)
 
       if (prevFix) {
         const moved = haversine(prevFix[0], prevFix[1], userLat, userLon)
@@ -444,8 +419,6 @@ function onGeoChange() {
         prevFix = [userLat, userLon, Date.now()]
       }
 
-      updateGpsLine()
-
       if (!route || routeSource === 'preview') {
         requestRoute(userLat, userLon, false, false)
       }
@@ -454,40 +427,10 @@ function onGeoChange() {
         redraw()
       }
     } else {
-      gpsState = geo.getStatus()
-      updateGpsLine()
+      if (!statusText) setStatus('Menunggu GPS...', 0)
     }
   } catch (e) {
-    gpsState = 'err'
-    updateGpsLine()
-  }
-}
-
-function onGnssChange(info) {
-  if (!info) return
-  try {
-    satText = info.nb_used_satellite + '/' + info.nb_valid_satellite
-    updateGpsLine()
-  } catch (e) {
-    satText = 'err'
-  }
-}
-
-function readSportData() {
-  try {
-    getSportData({ type: 'speed' }, (res) => {
-      if (res && res.code === 0) {
-        try {
-          const arr = JSON.parse(res.data)
-          speedText = arr && arr[0] ? arr[0].speed : '-'
-          updateGpsLine()
-        } catch (e) {
-          speedText = 'parse'
-        }
-      }
-    })
-  } catch (e) {
-    speedText = 'err'
+    if (!statusText) setStatus('Menunggu GPS...', 0)
   }
 }
 
@@ -497,17 +440,11 @@ function startGps(logger) {
       geo = new Geolocation()
       geoListener = onGeoChange
       geo.onChange(geoListener)
-      try {
-        gnssListener = onGnssChange
-        geo.onGnssChange(gnssListener)
-      } catch (e) {
-        logger.log('onGnssChange unavailable', e && e.message)
-      }
     }
     geo.start()
     logger.log('gps start')
   } catch (e) {
-    setText(gpsLabel, 'gps start err ' + (e && e.message ? e.message : e))
+    setStatus('GPS error', 5000)
     logger.log('gps start failed', e && e.message)
   }
 }
@@ -536,24 +473,24 @@ function projectWith(lat, lon, p) {
 function drawArrowPlaceholder() {
   if (!canvas) return
   const cx = W / 2
-  canvas.setPaint({ color: 0x35e06f, line_width: px(16) })
+  canvas.setPaint({ color: 0xffb020, line_width: px(16) })
   canvas.drawLine({ x1: cx, y1: px(270), x2: cx, y2: px(110) })
   canvas.drawLine({ x1: cx, y1: px(110), x2: cx - px(54), y2: px(164) })
   canvas.drawLine({ x1: cx, y1: px(110), x2: cx + px(54), y2: px(164) })
 }
 
 function drawProgress(progress) {
-  const x = px(10)
-  const y = px(68)
-  const w = W - px(20)
-  const h = px(4)
+  const x = 0
+  const y = px(46)
+  const w = W
+  const h = px(2)
 
   try {
     canvas.setPaint({ color: 0x1f2937, line_width: 1 })
     canvas.drawRect({ x1: x, y1: y, x2: x + w, y2: y + h, color: 0x1f2937 })
     const pct = Math.max(0, Math.min(1, progress / (route.distM || route.totalM || 1)))
     if (pct > 0) {
-      canvas.drawRect({ x1: x, y1: y, x2: x + w * pct, y2: y + h, color: 0x2ea8ff })
+      canvas.drawRect({ x1: x, y1: y, x2: x + w * pct, y2: y + h, color: 0xf5b942 })
     }
   } catch (e) {
     // ignore
@@ -562,11 +499,11 @@ function drawProgress(progress) {
 
 function drawTurn(code, cx, cy) {
   if (!canvas || !code) return
-  const s = px(14)
-  canvas.setPaint({ color: 0xffffff, line_width: px(5) })
+  const s = px(24)
+  canvas.setPaint({ color: 0xffffff, line_width: px(6) })
 
   if (code === 'A') {
-    canvas.drawCircle({ center_x: cx, center_y: cy, radius: px(10), color: 0x7ee787 })
+    canvas.drawCircle({ center_x: cx, center_y: cy, radius: px(14), color: 0xf5b942 })
     return
   }
 
@@ -580,28 +517,28 @@ function drawTurn(code, cx, cy) {
     canvas.drawLine({ x1: cx - s, y1: cy + s, x2: cx - s, y2: cy - s })
     canvas.drawLine({ x1: cx - s, y1: cy - s, x2: cx + s, y2: cy - s })
     canvas.drawLine({ x1: cx + s, y1: cy - s, x2: cx + s, y2: cy })
-    canvas.drawLine({ x1: cx + s, y1: cy, x2: cx + s - px(9), y2: cy - px(9) })
-    canvas.drawLine({ x1: cx + s, y1: cy, x2: cx + s + px(9), y2: cy - px(9) })
+    canvas.drawLine({ x1: cx + s, y1: cy, x2: cx + s - px(14), y2: cy - px(14) })
+    canvas.drawLine({ x1: cx + s, y1: cy, x2: cx + s + px(14), y2: cy - px(14) })
     return
   }
 
   if (code === 'R' || code === 'SR' || code === 'SHR') {
     canvas.drawLine({ x1: cx - s, y1: cy, x2: cx + s, y2: cy })
-    canvas.drawLine({ x1: cx + s, y1: cy, x2: cx + s - px(10), y2: cy - px(10) })
-    canvas.drawLine({ x1: cx + s, y1: cy, x2: cx + s - px(10), y2: cy + px(10) })
+    canvas.drawLine({ x1: cx + s, y1: cy, x2: cx + s - px(16), y2: cy - px(16) })
+    canvas.drawLine({ x1: cx + s, y1: cy, x2: cx + s - px(16), y2: cy + px(16) })
     return
   }
 
   if (code === 'L' || code === 'SL' || code === 'SHL') {
     canvas.drawLine({ x1: cx + s, y1: cy, x2: cx - s, y2: cy })
-    canvas.drawLine({ x1: cx - s, y1: cy, x2: cx - s + px(10), y2: cy - px(10) })
-    canvas.drawLine({ x1: cx - s, y1: cy, x2: cx - s + px(10), y2: cy + px(10) })
+    canvas.drawLine({ x1: cx - s, y1: cy, x2: cx - s + px(16), y2: cy - px(16) })
+    canvas.drawLine({ x1: cx - s, y1: cy, x2: cx - s + px(16), y2: cy + px(16) })
     return
   }
 
   canvas.drawLine({ x1: cx, y1: cy + s, x2: cx, y2: cy - s })
-  canvas.drawLine({ x1: cx, y1: cy - s, x2: cx - px(10), y2: cy - s + px(10) })
-  canvas.drawLine({ x1: cx, y1: cy - s, x2: cx + px(10), y2: cy - s + px(10) })
+  canvas.drawLine({ x1: cx, y1: cy - s, x2: cx - px(16), y2: cy - s + px(16) })
+  canvas.drawLine({ x1: cx, y1: cy - s, x2: cx + px(16), y2: cy - s + px(16) })
 }
 
 function smoothScreenPath(points) {
@@ -619,10 +556,10 @@ function smoothScreenPath(points) {
 
 function drawCockpitBars() {
   if (!canvas) return
-  canvas.drawRect({ x1: 0, y1: 0, x2: W, y2: px(78), color: 0x05070b })
-  canvas.drawRect({ x1: 0, y1: px(296), x2: W, y2: H, color: 0x05070b })
-  canvas.drawLine({ x1: 0, y1: px(78), x2: W, y2: px(78), color: 0x111827 })
-  canvas.drawLine({ x1: 0, y1: px(296), x2: W, y2: px(296), color: 0x111827 })
+  canvas.drawRect({ x1: 0, y1: 0, x2: W, y2: px(48), color: 0x000000 })
+  canvas.drawRect({ x1: 0, y1: px(362), x2: W, y2: H, color: 0x000000 })
+  canvas.drawLine({ x1: 0, y1: px(48), x2: W, y2: px(48), color: 0x7a5c16 })
+  canvas.drawLine({ x1: 0, y1: px(362), x2: W, y2: px(362), color: 0x7a5c16 })
 }
 
 function drawUserArrow() {
@@ -639,8 +576,8 @@ function drawUserArrow() {
   }
 
   const rad = (arrowAngle * Math.PI) / 180
-  const r = px(17)
-  const base = px(9)
+  const r = px(20)
+  const base = px(10)
   const tip = { x: cx + r * Math.sin(rad), y: cy - r * Math.cos(rad) }
   const left = {
     x: cx + base * Math.sin(rad + 2.45),
@@ -655,44 +592,45 @@ function drawUserArrow() {
     return { x: cx + (p.x - cx) * f, y: cy + (p.y - cy) * f }
   }
 
-  canvas.drawCircle({ center_x: cx, center_y: cy, radius: px(14), color: 0xffffff })
-  canvas.drawCircle({ center_x: cx, center_y: cy, radius: px(11), color: 0x0b1220 })
+  canvas.drawCircle({ center_x: cx, center_y: cy, radius: px(16), color: 0xffffff })
+  canvas.drawCircle({ center_x: cx, center_y: cy, radius: px(13), color: 0x0b1220 })
 
   canvas.drawPoly({
-    data_array: [expand(tip, 1.28), expand(left, 1.3), expand(right, 1.3), expand(tip, 1.28)],
+    data_array: [expand(tip, 1.25), expand(left, 1.28), expand(right, 1.28), expand(tip, 1.25)],
     color: 0xffffff
   })
-  canvas.drawPoly({ data_array: [tip, left, right, tip], color: 0xffd166 })
+  canvas.drawPoly({ data_array: [tip, left, right, tip], color: 0x2dd4bf })
 }
 
 function drawCompassRose() {
   if (!canvas) return
-  const cx = W - px(34)
-  const cy = px(104)
-  const r = px(17)
+  const cx = W - px(40)
+  const cy = px(110)
+  const r = px(24)
 
-  canvas.drawCircle({ center_x: cx, center_y: cy, radius: r, color: 0x111827 })
+  canvas.drawCircle({ center_x: cx, center_y: cy, radius: r + px(2), color: 0x1f2937 })
+  canvas.drawCircle({ center_x: cx, center_y: cy, radius: r, color: 0x0b1220 })
 
   const rad = (-mapRotation * Math.PI) / 180
-  const nr = px(14)
+  const nr = px(19)
   const nx = cx + nr * Math.sin(rad)
   const ny = cy - nr * Math.cos(rad)
   const sx = cx - nr * Math.sin(rad)
   const sy = cy + nr * Math.cos(rad)
 
-  canvas.setPaint({ color: 0xef4444, line_width: px(3) })
+  canvas.setPaint({ color: 0xef4444, line_width: px(4) })
   canvas.drawLine({ x1: cx, y1: cy, x2: nx, y2: ny })
-  canvas.setPaint({ color: 0x6b7280, line_width: px(2) })
+  canvas.setPaint({ color: 0x6b7280, line_width: px(3) })
   canvas.drawLine({ x1: cx, y1: cy, x2: sx, y2: sy })
-  canvas.drawText({ x: nx - px(4), y: ny - px(7), text: 'N', text_size: px(10), color: 0xffffff })
+  canvas.drawText({ x: nx - px(5), y: ny - px(8), text: 'N', text_size: px(12), color: 0xffffff })
 
   const label = viewMode === 'heading' ? 'HDG' : viewMode === 'track' ? 'TRK' : 'N'
   canvas.drawText({
-    x: cx - px(14),
-    y: cy + px(20),
+    x: cx - px(16),
+    y: cy + px(29),
     text: label,
-    text_size: px(10),
-    color: 0x9fb3c8
+    text_size: px(11),
+    color: 0xf5b942
   })
 }
 
@@ -713,22 +651,22 @@ function drawScaleBar() {
 
   const len = best / mPerPx
   const x = px(12)
-  const y = px(88)
+  const y = px(64)
 
   canvas.setPaint({ color: 0xffffff, line_width: px(2) })
   canvas.drawLine({ x1: x, y1: y, x2: x + len, y2: y })
-  canvas.drawLine({ x1: x, y1: y - px(4), x2: x, y2: y + px(4) })
-  canvas.drawLine({ x1: x + len, y1: y - px(4), x2: x + len, y2: y + px(4) })
+  canvas.drawLine({ x1: x, y1: y - px(5), x2: x, y2: y + px(5) })
+  canvas.drawLine({ x1: x + len, y1: y - px(5), x2: x + len, y2: y + px(5) })
   canvas.drawText({
     x: x + len + px(6),
-    y: y - px(7),
+    y: y - px(8),
     text: best >= 1000 ? best / 1000 + 'km' : best + 'm',
-    text_size: px(10),
+    text_size: px(13),
     color: 0xffffff
   })
   canvas.drawText({
     x: px(8),
-    y: px(290),
+    y: px(352),
     text: '(c) OpenFreeMap/OSM',
     text_size: px(8),
     color: 0x475569
@@ -737,15 +675,15 @@ function drawScaleBar() {
 
 function drawWarn() {
   if (!canvas || !warnText) return
-  const w = px(250)
+  const w = px(260)
   const x = W / 2 - w / 2
-  const y = px(280)
+  const y = px(330)
 
-  canvas.drawRect({ x1: x, y1: y, x2: x + w, y2: y + px(18), color: 0x3b0a0a })
+  canvas.drawRect({ x1: x, y1: y, x2: x + w, y2: y + px(22), color: 0x3b0a0a })
   const tx = Math.max(x + px(8), W / 2 - warnText.length * px(3.6))
   canvas.drawText({
     x: tx,
-    y: y + px(2),
+    y: y + px(4),
     text: warnText,
     text_size: px(13),
     color: 0xff5a5f
@@ -754,14 +692,17 @@ function drawWarn() {
 
 function drawZoomButtons() {
   if (!canvas) return
-  const x = W - px(28)
+  const x = W - px(32)
   const y1 = px(238)
-  const y2 = px(274)
+  const y2 = px(284)
+  const r = px(19)
 
-  canvas.drawCircle({ center_x: x, center_y: y1, radius: px(14), color: 0x1f2937 })
-  canvas.drawText({ x: x - px(5), y: y1 - px(9), text: '+', text_size: px(18), color: 0xffffff })
-  canvas.drawCircle({ center_x: x, center_y: y2, radius: px(14), color: 0x1f2937 })
-  canvas.drawText({ x: x - px(4), y: y2 - px(7), text: '-', text_size: px(18), color: 0xffffff })
+  canvas.drawCircle({ center_x: x, center_y: y1, radius: r + px(1), color: 0x334155 })
+  canvas.drawCircle({ center_x: x, center_y: y1, radius: r, color: 0x111827 })
+  canvas.drawText({ x: x - px(6), y: y1 - px(12), text: '+', text_size: px(22), color: 0xffffff })
+  canvas.drawCircle({ center_x: x, center_y: y2, radius: r + px(1), color: 0x334155 })
+  canvas.drawCircle({ center_x: x, center_y: y2, radius: r, color: 0x111827 })
+  canvas.drawText({ x: x - px(5), y: y2 - px(9), text: '-', text_size: px(22), color: 0xffffff })
 }
 
 function zoomBy(factor) {
@@ -811,29 +752,29 @@ function redraw() {
     }
     const smoothRoute = smoothScreenPath(routePts)
 
-    canvas.setPaint({ color: 0x052e16, line_width: px(13) })
-    canvas.strokePoly({ data_array: smoothRoute, color: 0x052e16 })
+    canvas.setPaint({ color: 0x3a2505, line_width: px(14) })
+    canvas.strokePoly({ data_array: smoothRoute, color: 0x3a2505 })
 
-    canvas.setPaint({ color: 0x35e06f, line_width: px(7) })
+    canvas.setPaint({ color: 0xffb020, line_width: px(8) })
     const split = Math.max(0, Math.min(near.index, routePts.length - 1))
     const passed = routePts.slice(0, split + 1)
     const ahead = routePts.slice(split)
     if (passed.length >= 2) {
       canvas.strokePoly({
         data_array: smoothScreenPath(passed),
-        color: 0x1f5a3c
+        color: 0x6b4a12
       })
     }
     if (ahead.length >= 2) {
       canvas.strokePoly({
         data_array: smoothScreenPath(ahead),
-        color: 0x35e06f
+        color: 0xffb020
       })
     }
 
     const dest = routePts[routePts.length - 1]
     if (dest && dest.x > -40 && dest.x < W + 40 && dest.y > -40 && dest.y < H + 40) {
-      canvas.drawCircle({ center_x: dest.x, center_y: dest.y, radius: px(8), color: 0xff5a5f })
+      canvas.drawCircle({ center_x: dest.x, center_y: dest.y, radius: px(10), color: 0xff5a5f })
     }
 
     drawCockpitBars()
@@ -842,7 +783,7 @@ function redraw() {
     drawScaleBar()
     drawZoomButtons()
     drawProgress(near.along)
-    drawTurn(currentTurn, px(45), px(322))
+    drawTurn(currentTurn, px(52), px(398))
     drawWarn()
   } catch (e) {
     console.log(TAG, 'draw route failed', e && e.message)
@@ -1001,10 +942,10 @@ function requestMap(r) {
 }
 
 function polyColor(c) {
-  if (c === 10) return 0x0e2a3a
-  if (c === 12) return 0x0b2413
+  if (c === 10) return 0x12304a
+  if (c === 12) return 0x102617
   if (c === 13) return 0x1a1f2e
-  return 0x0f2a18
+  return 0x14301c
 }
 
 function bbHit(bb, view) {
@@ -1041,9 +982,9 @@ function drawMapBackground(proj) {
   }
 
   const styles = {
-    1: { color: 0x5a6778, width: px(6) },
-    2: { color: 0x3c4757, width: px(4) },
-    3: { color: 0x2a3340, width: px(3) }
+    1: { color: 0x6b7280, width: px(6) },
+    2: { color: 0x4b5563, width: px(4) },
+    3: { color: 0x374151, width: px(3) }
   }
 
   for (let c = 1; c <= 3; c++) {
@@ -1157,23 +1098,24 @@ function updateNext() {
   checkOffRoute(near)
   updateHeadingUi()
 
-  const destShort = (route.dest || destName || 'rute').slice(0, 20)
   const eta = formatEta(remaining, route.totalS, route.distM)
   setText(
     routeLabel,
-    destShort + ' | ' + (remaining / 1000).toFixed(1) + ' km' + (eta ? ' | ' + eta : '')
+    (remaining / 1000).toFixed(1) + ' km' + (eta ? '  |  ' + eta : '')
   )
 
   if (offRoute) {
     currentTurn = 'X'
-    setText(nextLabel, 'Off route\nmenghitung ulang...')
+    setText(nextLabel, 'Off route')
+    setText(streetLabel, 'menghitung ulang...')
     return
   }
 
   if (remaining < 20) {
     currentTurn = 'A'
-    setText(routeLabel, destShort + ' | sampai')
-    setText(nextLabel, 'Sampai tujuan')
+    setText(routeLabel, 'Sampai tujuan')
+    setText(nextLabel, 'Tiba')
+    setText(streetLabel, 'Selamat sampai tujuan')
     if (!arrived) {
       arrived = true
       vibrate()
@@ -1195,7 +1137,8 @@ function updateNext() {
 
   if (!next) {
     currentTurn = 'A'
-    setText(nextLabel, 'Sampai tujuan')
+    setText(nextLabel, 'Tiba')
+    setText(streetLabel, '')
     return
   }
 
@@ -1206,11 +1149,12 @@ function updateNext() {
     if (Math.abs(targetRadius - mapRadius) > 20) mapRadius = targetRadius
   }
 
-  const name = (next.name || '').slice(0, 24)
+  const name = (next.name || '').slice(0, 28)
   const rounded = roundTurnDistance(distTo)
   const distText =
-    distTo < 20 ? 'sekarang' : rounded >= 1000 ? (rounded / 1000).toFixed(1) + ' km' : rounded + ' m'
-  setText(nextLabel, distText + (name ? '\n' + name : ''))
+    distTo < 20 ? 'Sekarang' : rounded >= 1000 ? (rounded / 1000).toFixed(1) + ' km' : rounded + ' m'
+  setText(nextLabel, distText)
+  setText(streetLabel, name)
 
   if (distTo <= 100 && distTo > 0 && lastBuzzStep !== nextIndex) {
     lastBuzzStep = nextIndex
@@ -1245,7 +1189,8 @@ function checkOffRoute(near) {
   offRoute = true
   dbg('OFF ' + Math.round(near.dist) + 'm')
   vibrate()
-  setText(nextLabel, 'Off route\nmenghitung ulang...')
+  setText(nextLabel, 'Off route')
+  setText(streetLabel, 'menghitung ulang...')
   requestRoute(userLat, userLon, true, false)
 }
 
@@ -1488,16 +1433,16 @@ DataWidget({
         const x = info && typeof info.x === 'number' ? info.x : -1
         const y = info && typeof info.y === 'number' ? info.y : -1
 
-        if (x < W * 0.4 && y > px(78) && y < px(112)) {
+        if (x < W * 0.42 && y > px(50) && y < px(90)) {
           onDebugTap()
           return
         }
-        if (x > W - 90 && y >= 60 && y <= 150) {
+        if (x > W - 100 && y >= 70 && y <= 170) {
           cycleViewMode()
           return
         }
-        if (x > W - 60 && y > 216 && y < 300) {
-          if (y < 258) zoomBy(0.75)
+        if (x > W - 64 && y > 210 && y < 310) {
+          if (y < 260) zoomBy(0.75)
           else zoomBy(1.35)
           return
         }
@@ -1520,9 +1465,9 @@ DataWidget({
 
     try {
       routeLabel = hmUI.createWidget(hmUI.widget.TEXT, {
-        x: px(8), y: px(6), w: W - px(16), h: px(28),
+        x: px(8), y: px(4), w: W - px(16), h: px(40),
         text: 'tujuan belum diset di HP',
-        color: 0xffffff, text_size: px(15),
+        color: 0xffffff, text_size: px(23),
         align_h: hmUI.align.CENTER_H,
         align_v: hmUI.align.CENTER_V,
         text_style: hmUI.text_style.NONE
@@ -1533,9 +1478,9 @@ DataWidget({
 
     try {
       statusLabel = hmUI.createWidget(hmUI.widget.TEXT, {
-        x: px(8), y: px(44), w: W - px(16), h: px(18),
+        x: px(8), y: px(426), w: W - px(16), h: px(16),
         text: statusText,
-        color: 0x9fb3c8, text_size: px(10),
+        color: 0x94a3b8, text_size: px(10),
         align_h: hmUI.align.CENTER_H,
         align_v: hmUI.align.CENTER_V,
         text_style: hmUI.text_style.NONE
@@ -1546,33 +1491,33 @@ DataWidget({
 
     try {
       nextLabel = hmUI.createWidget(hmUI.widget.TEXT, {
-        x: px(78), y: px(300), w: W - px(86), h: px(44),
+        x: px(92), y: px(364), w: W - px(104), h: px(38),
         text: 'menunggu rute',
-        color: 0xffffff, text_size: px(17),
+        color: 0xffffff, text_size: px(28),
         align_h: hmUI.align.LEFT,
         align_v: hmUI.align.CENTER_V,
-        text_style: hmUI.text_style.WRAP
+        text_style: hmUI.text_style.NONE
       })
     } catch (e) {
       console.log(TAG, 'next label failed', e && e.message)
     }
 
     try {
-      gpsLabel = hmUI.createWidget(hmUI.widget.TEXT, {
-        x: 0, y: px(348), w: W, h: px(18),
-        text: 'GPS idle',
-        color: 0x64748b, text_size: px(10),
-        align_h: hmUI.align.CENTER_H,
+      streetLabel = hmUI.createWidget(hmUI.widget.TEXT, {
+        x: px(92), y: px(400), w: W - px(104), h: px(24),
+        text: '',
+        color: 0xcbd5e1, text_size: px(16),
+        align_h: hmUI.align.LEFT,
         align_v: hmUI.align.CENTER_V,
         text_style: hmUI.text_style.NONE
       })
     } catch (e) {
-      console.log(TAG, 'gps label failed', e && e.message)
+      console.log(TAG, 'street label failed', e && e.message)
     }
 
     try {
       debugLabel = hmUI.createWidget(hmUI.widget.TEXT, {
-        x: px(8), y: px(366), w: W - px(16), h: px(38),
+        x: px(8), y: px(52), w: W - px(16), h: px(42),
         text: '',
         color: 0xffd166, text_size: px(9),
         align_h: hmUI.align.LEFT,
@@ -1586,8 +1531,6 @@ DataWidget({
     startGps(logger)
     startCompass(logger)
     setupMessaging(logger)
-    readSportData()
-    speedTimer = setInterval(readSportData, 3000)
 
     console.log(TAG, 'build done')
   },
@@ -1608,7 +1551,6 @@ DataWidget({
         console.log(TAG, 'resume compass failed', e && e.message)
       }
     }
-    readSportData()
     if (route) {
       updateNext()
       redraw()
@@ -1653,14 +1595,9 @@ DataWidget({
       clearTimeout(statusTimer)
       statusTimer = null
     }
-    if (speedTimer) {
-      clearInterval(speedTimer)
-      speedTimer = null
-    }
     try {
       if (geo) {
         if (geoListener) geo.offChange(geoListener)
-        if (gnssListener) geo.offGnssChange(gnssListener)
         geo.stop()
       }
     } catch (e) {
