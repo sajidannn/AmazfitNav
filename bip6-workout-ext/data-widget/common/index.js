@@ -4,6 +4,7 @@ import { getPackageInfo } from '@zos/app'
 import * as ble from '@zos/ble'
 import { Geolocation, Vibrator, VIBRATOR_SCENE_SHORT_STRONG, Compass, checkSensor, FREQ_MODE_NORMAL } from '@zos/sensor'
 import { getSportData } from '@zos/app-access'
+import { LocalStorage } from '@zos/storage'
 import { MessageBuilder } from '../../shared/message'
 
 const TAG = 'bikenav-ext'
@@ -17,6 +18,7 @@ let gnssListener = null
 let canvas = null
 let gpsLabel = null
 let routeLabel = null
+let statusLabel = null
 let nextLabel = null
 let debugLabel = null
 let messageBuilder = null
@@ -34,7 +36,6 @@ let routePending = false
 let lastRouteAttempt = 0
 let destName = ''
 let latestConfigKey = ''
-let configDirty = false
 let userLat = null
 let userLon = null
 let gpsState = 'idle'
@@ -67,6 +68,18 @@ let warnText = ''
 let zoomOverrideUntil = 0
 let lastRedrawAt = 0
 let lastDrawnHeading = -999
+let debugVisible = false
+let debugTapCount = 0
+let debugTapTimer = null
+let statusText = ''
+let statusTimer = null
+let storage = null
+
+try {
+  storage = new LocalStorage()
+} catch (e) {
+  storage = null
+}
 let mapData = null
 let mapKey = ''
 let mapPending = false
@@ -93,15 +106,62 @@ function clock() {
   return two(d.getHours()) + ':' + two(d.getMinutes()) + ':' + two(d.getSeconds())
 }
 
+function formatEta(remaining, totalS, distM) {
+  if (!totalS || !distM || !isFinite(totalS) || !isFinite(distM)) return ''
+  const sec = Math.max(0, Math.round((totalS * remaining) / distM))
+  if (sec < 30) return ''
+  const d = new Date(Date.now() + sec * 1000)
+  return 'ETA ' + two(d.getHours()) + ':' + two(d.getMinutes())
+}
+
+function roundTurnDistance(m) {
+  if (m < 50) return Math.max(5, Math.round(m / 5) * 5)
+  if (m < 200) return Math.round(m / 10) * 10
+  if (m < 1000) return Math.round(m / 25) * 25
+  return Math.round(m / 100) * 100
+}
+
 function dbg(msg) {
   debugLines.push(clock() + ' ' + msg)
   if (debugLines.length > DEBUG_MAX) debugLines.shift()
-  setText(debugLabel, debugLines.join('\n'))
+  if (debugVisible) setText(debugLabel, debugLines.join('\n'))
   console.log(TAG, msg)
 }
 
 function setText(widget, text) {
   if (widget) widget.setProperty(hmUI.prop.TEXT, text)
+}
+
+function setStatus(text, ms) {
+  if (statusTimer) {
+    clearTimeout(statusTimer)
+    statusTimer = null
+  }
+  if (text === statusText && statusLabel) return
+  statusText = text || ''
+  setText(statusLabel, statusText)
+  if (ms && statusText) {
+    statusTimer = setTimeout(() => {
+      statusTimer = null
+      statusText = ''
+      setText(statusLabel, '')
+    }, ms)
+  }
+}
+
+function onDebugTap() {
+  debugTapCount += 1
+  if (debugTapTimer) clearTimeout(debugTapTimer)
+  debugTapTimer = setTimeout(() => {
+    debugTapTimer = null
+    debugTapCount = 0
+  }, 1200)
+  if (debugTapCount >= 3) {
+    debugTapCount = 0
+    debugVisible = !debugVisible
+    setText(debugLabel, debugVisible ? debugLines.join('\n') : '')
+    if (debugVisible) dbg('debug on')
+  }
 }
 
 function vibrate() {
@@ -144,6 +204,9 @@ function armWatchdog() {
 function setStage(nextStage, msg) {
   stage = nextStage
   dbg(nextStage + (msg ? ' ' + msg : ''))
+  if (nextStage === 'error' || nextStage === 'route-timeout' || nextStage === 'side-fail') {
+    setStatus('Rute gagal - tap untuk coba lagi', 5000)
+  }
   if (TERMINAL[nextStage]) {
     if (watchdogTimer) {
       clearTimeout(watchdogTimer)
@@ -302,7 +365,10 @@ function startCompass(logger) {
     compass.start()
     logger.log('compass start')
     setTimeout(() => {
-      if (compass && !compassCalibrated) dbg('kompas belum kalibrasi')
+      if (compass && !compassCalibrated) {
+        dbg('kompas belum kalibrasi')
+        setStatus('Kompas belum kalibrasi', 5000)
+      }
     }, 2500)
   } catch (e) {
     compassAvailable = false
@@ -334,6 +400,11 @@ function cycleViewMode() {
   const modes = ['heading', 'track', 'north']
   const i = modes.indexOf(viewMode)
   viewMode = modes[(i + 1) % modes.length]
+  try {
+    if (storage) storage.setItem('bikenv.mode', viewMode)
+  } catch (e) {
+    // ignore
+  }
   dbg('mode ' + viewMode)
   redraw()
 }
@@ -465,7 +536,7 @@ function projectWith(lat, lon, p) {
 function drawArrowPlaceholder() {
   if (!canvas) return
   const cx = W / 2
-  canvas.setPaint({ color: 0x2ea8ff, line_width: px(16) })
+  canvas.setPaint({ color: 0x35e06f, line_width: px(16) })
   canvas.drawLine({ x1: cx, y1: px(270), x2: cx, y2: px(110) })
   canvas.drawLine({ x1: cx, y1: px(110), x2: cx - px(54), y2: px(164) })
   canvas.drawLine({ x1: cx, y1: px(110), x2: cx + px(54), y2: px(164) })
@@ -473,7 +544,7 @@ function drawArrowPlaceholder() {
 
 function drawProgress(progress) {
   const x = px(10)
-  const y = px(72)
+  const y = px(68)
   const w = W - px(20)
   const h = px(4)
 
@@ -544,6 +615,14 @@ function smoothScreenPath(points) {
   }
   out.push(points[points.length - 1])
   return out
+}
+
+function drawCockpitBars() {
+  if (!canvas) return
+  canvas.drawRect({ x1: 0, y1: 0, x2: W, y2: px(78), color: 0x05070b })
+  canvas.drawRect({ x1: 0, y1: px(296), x2: W, y2: H, color: 0x05070b })
+  canvas.drawLine({ x1: 0, y1: px(78), x2: W, y2: px(78), color: 0x111827 })
+  canvas.drawLine({ x1: 0, y1: px(296), x2: W, y2: px(296), color: 0x111827 })
 }
 
 function drawUserArrow() {
@@ -734,14 +813,30 @@ function redraw() {
 
     canvas.setPaint({ color: 0x052e16, line_width: px(13) })
     canvas.strokePoly({ data_array: smoothRoute, color: 0x052e16 })
+
     canvas.setPaint({ color: 0x35e06f, line_width: px(7) })
-    canvas.strokePoly({ data_array: smoothRoute, color: 0x35e06f })
+    const split = Math.max(0, Math.min(near.index, routePts.length - 1))
+    const passed = routePts.slice(0, split + 1)
+    const ahead = routePts.slice(split)
+    if (passed.length >= 2) {
+      canvas.strokePoly({
+        data_array: smoothScreenPath(passed),
+        color: 0x1f5a3c
+      })
+    }
+    if (ahead.length >= 2) {
+      canvas.strokePoly({
+        data_array: smoothScreenPath(ahead),
+        color: 0x35e06f
+      })
+    }
 
     const dest = routePts[routePts.length - 1]
     if (dest && dest.x > -40 && dest.x < W + 40 && dest.y > -40 && dest.y < H + 40) {
       canvas.drawCircle({ center_x: dest.x, center_y: dest.y, radius: px(8), color: 0xff5a5f })
     }
 
+    drawCockpitBars()
     drawUserArrow()
     drawCompassRose()
     drawScaleBar()
@@ -847,6 +942,7 @@ function requestMap(r) {
   mapPending = true
   const token = ++mapToken
   dbg('map req')
+  setStatus('Memuat peta...', 0)
 
   if (mapWatchdog) {
     clearTimeout(mapWatchdog)
@@ -857,6 +953,7 @@ function requestMap(r) {
     if (mapPending) {
       mapPending = false
       dbg('map watchdog')
+      setStatus('Peta lambat - tap untuk coba lagi', 5000)
     }
   }, 40000)
 
@@ -875,16 +972,19 @@ function requestMap(r) {
       }
       if (!res || res.error || !res.result) {
         dbg('map fail')
+        setStatus('Peta gagal - cek internet HP', 5000)
         return
       }
       const data = res.result
       if (!data.l && !data.p) {
         dbg('map empty')
+        setStatus('Peta kosong', 3000)
         return
       }
       prepareMap(data)
       mapKey = data.key || key
       dbg('map ' + mapFeatureCount + 'f')
+      setStatus('Peta siap', 2000)
       redraw()
     })
     .catch(() => {
@@ -895,6 +995,7 @@ function requestMap(r) {
         mapWatchdog = null
       }
       dbg('map timeout')
+      setStatus('Peta gagal - cek internet HP', 5000)
       if (route && mapKeyFor(route.pts) !== key) requestMap(route)
     })
 }
@@ -1056,8 +1157,12 @@ function updateNext() {
   checkOffRoute(near)
   updateHeadingUi()
 
-  const destShort = (route.dest || destName || 'rute').slice(0, 22)
-  setText(routeLabel, destShort + ' | sisa ' + (remaining / 1000).toFixed(1) + ' km')
+  const destShort = (route.dest || destName || 'rute').slice(0, 20)
+  const eta = formatEta(remaining, route.totalS, route.distM)
+  setText(
+    routeLabel,
+    destShort + ' | ' + (remaining / 1000).toFixed(1) + ' km' + (eta ? ' | ' + eta : '')
+  )
 
   if (offRoute) {
     currentTurn = 'X'
@@ -1067,6 +1172,7 @@ function updateNext() {
 
   if (remaining < 20) {
     currentTurn = 'A'
+    setText(routeLabel, destShort + ' | sampai')
     setText(nextLabel, 'Sampai tujuan')
     if (!arrived) {
       arrived = true
@@ -1101,7 +1207,9 @@ function updateNext() {
   }
 
   const name = (next.name || '').slice(0, 24)
-  const distText = distTo < 20 ? 'sekarang' : distTo + ' m'
+  const rounded = roundTurnDistance(distTo)
+  const distText =
+    distTo < 20 ? 'sekarang' : rounded >= 1000 ? (rounded / 1000).toFixed(1) + ' km' : rounded + ' m'
   setText(nextLabel, distText + (name ? '\n' + name : ''))
 
   if (distTo <= 100 && distTo > 0 && lastBuzzStep !== nextIndex) {
@@ -1157,14 +1265,12 @@ function requestDest() {
       const d = res && res.result
       destName = (d && d.destQuery) || ''
       latestConfigKey = (d && d.configKey) || ''
-      if (destName) {
-        setText(routeLabel, 'Tujuan: ' + destName.slice(0, 28))
-      } else {
-        setText(routeLabel, 'tujuan belum diset di HP')
-      }
-      if (route && route.configKey && latestConfigKey && route.configKey !== latestConfigKey) {
-        configDirty = true
-        dbg('config stale')
+      if (!route) {
+        if (destName) {
+          setText(routeLabel, 'Tujuan: ' + destName.slice(0, 28))
+        } else {
+          setText(routeLabel, 'tujuan belum diset di HP')
+        }
       }
       dbg('dest ok')
     })
@@ -1181,6 +1287,7 @@ function requestRoute(lat, lon, force, preview) {
   lastRouteAttempt = now
   routePending = true
   setStage('route', preview ? 'preview' : 'gps')
+  setStatus('Mencari rute...', 0)
 
   const params = preview ? {} : { lat, lon }
 
@@ -1227,6 +1334,7 @@ function requestRoute(lat, lon, force, preview) {
       mapRadius = 300
       const newMapKey = mapKeyFor(r.pts)
       if (newMapKey !== mapKey) clearMap()
+      setStatus('')
       requestMap(r)
       setStage('done', r.pts.length + ' pts')
       updateNext()
@@ -1301,10 +1409,8 @@ function setupMessaging(logger) {
         const msg = messageBuilder.buf2Json(payload.payload)
         if (msg && msg.method === 'CONFIG_CHANGED') {
           dbg('config changed')
-          configDirty = true
           requestDest().then(() => {
             if (routePending) return
-            configDirty = false
             if (userLat !== null) {
               requestRoute(userLat, userLon, true, false)
             } else {
@@ -1382,6 +1488,10 @@ DataWidget({
         const x = info && typeof info.x === 'number' ? info.x : -1
         const y = info && typeof info.y === 'number' ? info.y : -1
 
+        if (x < W * 0.4 && y > px(78) && y < px(112)) {
+          onDebugTap()
+          return
+        }
         if (x > W - 90 && y >= 60 && y <= 150) {
           cycleViewMode()
           return
@@ -1400,27 +1510,38 @@ DataWidget({
     }
 
     try {
-      hmUI.createWidget(hmUI.widget.TEXT, {
-        x: 0, y: px(14), w: W, h: px(26),
-        text: 'BikeNav EXT',
-        color: 0xffffff, text_size: px(21),
-        align_h: hmUI.align.CENTER_H,
-        align_v: hmUI.align.CENTER_V
-      })
+      const savedMode = storage && storage.getItem('bikenv.mode')
+      if (savedMode === 'heading' || savedMode === 'track' || savedMode === 'north') {
+        viewMode = savedMode
+      }
     } catch (e) {
-      console.log(TAG, 'title failed', e && e.message)
+      // ignore
     }
 
     try {
       routeLabel = hmUI.createWidget(hmUI.widget.TEXT, {
-        x: px(8), y: px(42), w: W - px(16), h: px(26),
+        x: px(8), y: px(6), w: W - px(16), h: px(28),
         text: 'tujuan belum diset di HP',
-        color: 0x9fb3c8, text_size: px(14),
+        color: 0xffffff, text_size: px(15),
         align_h: hmUI.align.CENTER_H,
-        align_v: hmUI.align.CENTER_V
+        align_v: hmUI.align.CENTER_V,
+        text_style: hmUI.text_style.NONE
       })
     } catch (e) {
       console.log(TAG, 'route label failed', e && e.message)
+    }
+
+    try {
+      statusLabel = hmUI.createWidget(hmUI.widget.TEXT, {
+        x: px(8), y: px(44), w: W - px(16), h: px(18),
+        text: statusText,
+        color: 0x9fb3c8, text_size: px(10),
+        align_h: hmUI.align.CENTER_H,
+        align_v: hmUI.align.CENTER_V,
+        text_style: hmUI.text_style.NONE
+      })
+    } catch (e) {
+      console.log(TAG, 'status label failed', e && e.message)
     }
 
     try {
@@ -1438,11 +1559,12 @@ DataWidget({
 
     try {
       gpsLabel = hmUI.createWidget(hmUI.widget.TEXT, {
-        x: 0, y: px(350), w: W, h: px(22),
+        x: 0, y: px(348), w: W, h: px(18),
         text: 'GPS idle',
-        color: 0x9fb3c8, text_size: px(13),
+        color: 0x64748b, text_size: px(10),
         align_h: hmUI.align.CENTER_H,
-        align_v: hmUI.align.CENTER_V
+        align_v: hmUI.align.CENTER_V,
+        text_style: hmUI.text_style.NONE
       })
     } catch (e) {
       console.log(TAG, 'gps label failed', e && e.message)
@@ -1450,7 +1572,7 @@ DataWidget({
 
     try {
       debugLabel = hmUI.createWidget(hmUI.widget.TEXT, {
-        x: px(8), y: px(374), w: W - px(16), h: px(34),
+        x: px(8), y: px(366), w: W - px(16), h: px(38),
         text: '',
         color: 0xffd166, text_size: px(9),
         align_h: hmUI.align.LEFT,
@@ -1522,6 +1644,14 @@ DataWidget({
     if (mapWatchdog) {
       clearTimeout(mapWatchdog)
       mapWatchdog = null
+    }
+    if (debugTapTimer) {
+      clearTimeout(debugTapTimer)
+      debugTapTimer = null
+    }
+    if (statusTimer) {
+      clearTimeout(statusTimer)
+      statusTimer = null
     }
     if (speedTimer) {
       clearInterval(speedTimer)
