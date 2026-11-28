@@ -2,260 +2,906 @@
 <html lang="id">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
-  <title>BikeNav Map Picker</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#0f172a" />
+  <title>Pilih Tujuan · BikeNav</title>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <style>
-    html, body { margin: 0; height: 100%; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
-    #map { position: absolute; inset: 0; }
-    #top {
-      position: absolute; top: 10px; left: 10px; right: 10px; z-index: 1000;
-      display: flex; gap: 8px; pointer-events: none;
+    :root {
+      --ink: #0f172a;
+      --panel: #0f172a;
+      --panel-2: #172033;
+      --line: #263247;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --faint: #64748b;
+      --gold: #f5b942;
+      --gold-ink: #1a1206;
+      --blue: #60a5fa;
+      --green: #22c55e;
+      --red: #ef4444;
+      --sheet-h: 250px;
     }
-    #top button {
-      pointer-events: auto; flex: 1; padding: 12px 8px; border: 0; border-radius: 10px;
-      font-size: 14px; font-weight: 600; color: #fff; background: rgba(30, 41, 59, .88);
-      box-shadow: 0 2px 8px rgba(0,0,0,.25);
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; overflow: hidden; background: var(--ink); }
+    body {
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      color: var(--text);
+      -webkit-tap-highlight-color: transparent;
     }
-    #top button.active { background: #1f6feb; }
-    #panel {
-      position: absolute; left: 10px; right: 10px; bottom: 10px; z-index: 1000;
-      background: #0f172a; color: #e2e8f0; border-radius: 14px; padding: 12px;
-      box-shadow: 0 6px 24px rgba(0,0,0,.35);
+    button, input { font: inherit; }
+    .hidden { display: none !important; }
+
+    #map { position: absolute; inset: 0; background: #dbe3ea; }
+    .leaflet-container { font-family: inherit; }
+
+    /* Destination pin, fixed at map centre */
+    #pin {
+      position: fixed;
+      left: 50%;
+      top: 50%;
+      transform: translate(-50%, -100%);
+      z-index: 900;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      pointer-events: none;
+      filter: drop-shadow(0 5px 10px rgba(15, 23, 42, .35));
     }
-    #coords { font-size: 12px; line-height: 1.5; color: #cbd5e1; white-space: pre-line; }
-    #actions { display: flex; gap: 8px; margin-top: 10px; }
-    #actions button, #actions a {
-      flex: 1; padding: 10px 8px; border: 0; border-radius: 10px; font-size: 13px;
-      font-weight: 600; text-align: center; text-decoration: none; color: #fff;
-      background: #334155; cursor: pointer;
+    .pin-label {
+      margin-bottom: 5px;
+      padding: 4px 9px;
+      border-radius: 999px;
+      background: var(--ink);
+      color: #fff;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: .02em;
+      white-space: nowrap;
     }
-    #copy { background: #1f6feb; }
-    #hint { margin-top: 8px; font-size: 11px; color: #94a3b8; }
-    .latlon { color: #7ee787; }
-    .latlon.dest { color: #ff7b72; }
+    #pin svg { display: block; }
+
+    /* Search */
+    #searchWrap {
+      position: fixed;
+      top: calc(12px + env(safe-area-inset-top));
+      left: 50%;
+      transform: translateX(-50%);
+      width: calc(100% - 24px);
+      max-width: 560px;
+      z-index: 1300;
+    }
+    #searchForm { display: flex; gap: 8px; }
+    #searchInput {
+      flex: 1;
+      min-width: 0;
+      height: 46px;
+      border: 0;
+      border-radius: 12px;
+      padding: 0 14px;
+      font-size: 16px;
+      color: #0f172a;
+      background: #fff;
+      outline: none;
+      box-shadow: 0 6px 20px rgba(15, 23, 42, .2);
+    }
+    #searchInput::placeholder { color: #94a3b8; }
+    #searchBtn {
+      height: 46px;
+      min-width: 66px;
+      border: 0;
+      border-radius: 12px;
+      padding: 0 14px;
+      background: var(--gold);
+      color: var(--gold-ink);
+      font-size: 13px;
+      font-weight: 800;
+      box-shadow: 0 6px 20px rgba(15, 23, 42, .2);
+      cursor: pointer;
+    }
+    #searchBtn:disabled { opacity: .65; }
+
+    #results {
+      margin-top: 8px;
+      max-height: 44vh;
+      overflow-y: auto;
+      border-radius: 12px;
+      background: #fff;
+      box-shadow: 0 14px 40px rgba(15, 23, 42, .28);
+    }
+    .result {
+      display: block;
+      width: 100%;
+      border: 0;
+      border-bottom: 1px solid #e5e7eb;
+      padding: 11px 13px;
+      background: #fff;
+      color: #0f172a;
+      text-align: left;
+      cursor: pointer;
+    }
+    .result:last-child { border-bottom: 0; }
+    .result:active { background: #f1f5f9; }
+    .result-name { display: block; font-size: 13px; font-weight: 700; }
+    .result-sub { display: block; margin-top: 2px; font-size: 11px; line-height: 1.35; color: #64748b; }
+    .result-state { padding: 13px; font-size: 12px; color: #64748b; }
+
+    /* Floating buttons */
+    #locateBtn, .zoom-btn {
+      position: fixed;
+      right: 14px;
+      z-index: 1000;
+      width: 46px;
+      height: 46px;
+      border: 0;
+      border-radius: 50%;
+      background: var(--ink);
+      color: #fff;
+      box-shadow: 0 6px 20px rgba(15, 23, 42, .3);
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    #locateBtn { bottom: calc(var(--sheet-h) + 18px); }
+    #zoomBtns { position: fixed; right: 14px; bottom: calc(var(--sheet-h) + 76px); z-index: 1000; display: flex; flex-direction: column; gap: 8px; }
+    .zoom-btn { position: static; width: 40px; height: 40px; font-size: 22px; font-weight: 600; }
+    #locateBtn:active, .zoom-btn:active { transform: scale(.95); }
+
+    /* Bottom sheet */
+    #sheet {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      z-index: 1100;
+      width: 100%;
+      max-width: 560px;
+      margin: 0 auto;
+      padding: 9px 16px calc(13px + env(safe-area-inset-bottom));
+      border-radius: 20px 20px 0 0;
+      background: var(--panel);
+      box-shadow: 0 -12px 36px rgba(15, 23, 42, .38);
+      max-height: 46vh;
+      overflow-y: auto;
+    }
+    .handle {
+      width: 38px;
+      height: 4px;
+      margin: 0 auto 9px;
+      border-radius: 999px;
+      background: #334155;
+    }
+    .plan {
+      margin-bottom: 7px;
+      font-size: 10px;
+      font-weight: 700;
+      color: var(--gold);
+      letter-spacing: .03em;
+      text-transform: uppercase;
+    }
+    .sheet-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+    .eyebrow {
+      font-size: 9px;
+      font-weight: 700;
+      color: var(--muted);
+      letter-spacing: .12em;
+      text-transform: uppercase;
+    }
+    #destCoords {
+      margin-top: 2px;
+      font-size: 17px;
+      font-weight: 800;
+      letter-spacing: -.01em;
+      color: #fff;
+    }
+    #placeName { margin-top: 2px; font-size: 11px; line-height: 1.35; color: #cbd5e1; }
+    #startPill {
+      flex-shrink: 0;
+      max-width: 145px;
+      padding: 5px 9px;
+      border: 1px solid #334155;
+      border-radius: 999px;
+      background: #1e293b;
+      color: var(--muted);
+      font-size: 10px;
+      font-weight: 700;
+      line-height: 1.3;
+      text-align: right;
+    }
+    #startPill.ok { border-color: #166534; background: #052e16; color: #86efac; }
+    #routeInfo {
+      margin-top: 8px;
+      min-height: 16px;
+      font-size: 12px;
+      line-height: 1.4;
+      color: var(--muted);
+    }
+    #routeInfo.strong { color: #e2e8f0; font-weight: 600; }
+
+    #copyPrimary {
+      width: 100%;
+      height: 47px;
+      margin-top: 10px;
+      border: 0;
+      border-radius: 12px;
+      background: var(--gold);
+      color: var(--gold-ink);
+      font-size: 14px;
+      font-weight: 800;
+      cursor: pointer;
+    }
+    #copyPrimary:disabled { background: #334155; color: #94a3b8; cursor: default; }
+    #copyPrimary.success { background: var(--green); color: #052e16; }
+
+    .subactions {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      margin-top: 9px;
+      flex-wrap: wrap;
+    }
+    .linkbtn {
+      border: 0;
+      padding: 0;
+      background: none;
+      color: var(--blue);
+      font-size: 12px;
+      font-weight: 600;
+      text-decoration: none;
+      cursor: pointer;
+    }
+    .linkbtn:disabled { color: var(--faint); cursor: default; }
+    .hint {
+      margin-top: 9px;
+      font-size: 10px;
+      line-height: 1.45;
+      color: var(--faint);
+    }
+    .attrib {
+      margin-top: 6px;
+      font-size: 9px;
+      color: #475569;
+    }
+
+    #toast {
+      position: fixed;
+      left: 50%;
+      bottom: calc(var(--sheet-h) + 20px);
+      transform: translateX(-50%);
+      z-index: 1400;
+      max-width: calc(100% - 32px);
+      padding: 10px 14px;
+      border-radius: 999px;
+      background: #e2e8f0;
+      color: #0f172a;
+      font-size: 12px;
+      font-weight: 700;
+      text-align: center;
+      box-shadow: 0 8px 26px rgba(15, 23, 42, .3);
+    }
+
+    @media (min-width: 700px) {
+      #sheet { border-radius: 20px; bottom: 12px; left: 12px; right: 12px; width: auto; }
+      #locateBtn { bottom: calc(var(--sheet-h) + 26px); }
+      #zoomBtns { bottom: calc(var(--sheet-h) + 82px); }
+    }
   </style>
 </head>
 <body>
   <div id="map"></div>
 
-  <div id="top">
-    <button id="modeStart" class="active">1. Titik awal</button>
-    <button id="modeDest">2. Tujuan</button>
+  <div id="pin">
+    <div class="pin-label">Tujuan</div>
+    <svg width="38" height="48" viewBox="0 0 38 48" aria-hidden="true">
+      <path d="M19 45C19 45 35 28 35 17A16 16 0 1 0 3 17C3 28 19 45 19 45Z"
+            fill="#ef4444" stroke="#ffffff" stroke-width="3"/>
+      <circle cx="19" cy="17" r="5.5" fill="#ffffff"/>
+    </svg>
   </div>
 
-  <div id="panel">
-    <div id="coords">Tap peta untuk memilih titik awal.</div>
-    <div id="actions">
-      <button id="loc">Lokasi saya</button>
-      <button id="copy">Copy</button>
-      <a id="gmaps" href="https://www.google.com/maps" target="_blank" rel="noopener">Gmaps</a>
-    </div>
-    <div id="hint">
-      Copy hasilnya, lalu paste ke Zepp app → BikeNav EXT → "Hasil Map Picker".
-    </div>
+  <div id="searchWrap">
+    <form id="searchForm">
+      <input id="searchInput" type="search" autocomplete="off" spellcheck="false"
+             placeholder="Cari tempat atau alamat..." aria-label="Cari tempat atau alamat" />
+      <button id="searchBtn" type="submit">Cari</button>
+    </form>
+    <div id="results" class="hidden"></div>
   </div>
+
+  <button id="locateBtn" type="button" aria-label="Lokasi saya" title="Lokasi saya">
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+      <circle cx="12" cy="12" r="7"></circle>
+      <path d="M12 2v3M12 19v3M2 12h3M19 12h3"></path>
+      <circle cx="12" cy="12" r="2" fill="currentColor" stroke="none"></circle>
+    </svg>
+  </button>
+
+  <div id="zoomBtns">
+    <button class="zoom-btn" id="zoomIn" type="button" aria-label="Perbesar peta">+</button>
+    <button class="zoom-btn" id="zoomOut" type="button" aria-label="Perkecil peta">−</button>
+  </div>
+
+  <div id="sheet">
+    <div class="handle"></div>
+    <div id="planTitle" class="plan hidden"></div>
+    <div class="sheet-head">
+      <div>
+        <div class="eyebrow">Tujuan</div>
+        <div id="destCoords">-</div>
+        <div id="placeName" class="hidden"></div>
+      </div>
+      <div id="startPill">Awal: GPS jam</div>
+    </div>
+
+    <div id="routeInfo">Geser peta atau cari tempat untuk memilih tujuan.</div>
+
+    <button id="copyPrimary" type="button" disabled>Pilih tujuan dulu</button>
+
+    <div class="subactions">
+      <button id="copyDestOnly" class="linkbtn hidden" type="button">Salin tujuan saja</button>
+      <a id="gmaps" class="linkbtn" href="https://www.google.com/maps" target="_blank" rel="noopener">Buka Gmaps</a>
+    </div>
+
+    <div class="hint">
+      Aktifkan lokasi agar titik awal ikut tersalin. Setelah menyalin, buka Zepp → BikeNav EXT → tempel di kolom Tujuan, lalu Simpan rute.
+    </div>
+    <div class="attrib">© OpenStreetMap contributors · routing OSRM</div>
+  </div>
+
+  <div id="toast" class="hidden"></div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script>
-    const params = new URLSearchParams(location.search);
-    const map = L.map('map', { zoomControl: true }).setView([-6.9, 107.7], 13);
+    (function () {
+      'use strict'
 
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      maxZoom: 19,
-      attribution: '&copy; OpenStreetMap contributors'
-    }).addTo(map);
+      var OSRM = 'https://routing.openstreetmap.de/routed-bike/route/v1/cycling'
+      var NOMINATIM = 'https://nominatim.openstreetmap.org/search'
+      var DEFAULT_CENTER = [-6.2, 106.816]
+      var params = new URLSearchParams(location.search)
+      var sheet = document.getElementById('sheet')
+      var resultsEl = document.getElementById('results')
+      var searchInput = document.getElementById('searchInput')
+      var searchBtn = document.getElementById('searchBtn')
+      var destCoordsEl = document.getElementById('destCoords')
+      var placeNameEl = document.getElementById('placeName')
+      var startPill = document.getElementById('startPill')
+      var routeInfo = document.getElementById('routeInfo')
+      var copyPrimary = document.getElementById('copyPrimary')
+      var copyDestOnly = document.getElementById('copyDestOnly')
+      var gmaps = document.getElementById('gmaps')
+      var planTitle = document.getElementById('planTitle')
+      var toastEl = document.getElementById('toast')
 
-    let start = null;
-    let dest = null;
-    let mode = 'start';
-    let startMarker = null;
-    let destMarker = null;
-    let routeLine = null;
-    let routeTimer = null;
-    let routeToken = 0;
+      var map = L.map('map', {
+        zoomControl: false,
+        attributionControl: false,
+        minZoom: 3,
+        maxZoom: 19
+      })
 
-    function parseLatLon(text) {
-      if (!text) return null;
-      const m = /^(-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)$/.exec(text.trim());
-      if (!m) return null;
-      return L.latLng(Number(m[1]), Number(m[2]));
-    }
+      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        maxZoom: 19
+      }).addTo(map)
 
-    function fromParam(name) {
-      const v = params.get(name);
-      if (!v) return null;
-      const parts = v.split(',');
-      if (parts.length !== 2) return null;
-      const lat = Number(parts[0]);
-      const lon = Number(parts[1]);
-      if (!isFinite(lat) || !isFinite(lon)) return null;
-      return L.latLng(lat, lon);
-    }
+      var start = null
+      var startName = ''
+      var startMarker = null
+      var dest = null
+      var destName = ''
+      var destChosen = false
+      var userMoved = false
+      var routeLayer = null
+      var routeToken = 0
+      var routeTimer = null
+      var searchBusy = false
+      var toastTimer = null
+      var copyTimer = null
 
-    start = fromParam('start');
-    dest = fromParam('dest');
-
-    function ensureStartMarker() {
-      if (!startMarker) {
-        startMarker = L.marker(start, { draggable: true }).addTo(map);
-        startMarker.on('dragend', () => { start = startMarker.getLatLng(); update(); });
-        startMarker.bindTooltip('Awal');
-      } else {
-        startMarker.setLatLng(start);
+      function parseCoord(value) {
+        if (!value) return null
+        var m = /^(-?\d{1,3}(?:\.\d+)?)\s*,\s*(-?\d{1,3}(?:\.\d+)?)$/.exec(String(value).trim())
+        if (!m) return null
+        var lat = Number(m[1])
+        var lon = Number(m[2])
+        if (!isFinite(lat) || !isFinite(lon)) return null
+        if (lat < -90 || lat > 90 || lon < -180 || lon > 180) return null
+        return L.latLng(lat, lon)
       }
-    }
 
-    function ensureDestMarker() {
-      if (!destMarker) {
-        destMarker = L.marker(dest, { draggable: true }).addTo(map);
-        destMarker.on('dragend', () => { dest = destMarker.getLatLng(); update(); });
-        destMarker.bindTooltip('Tujuan');
-      } else {
-        destMarker.setLatLng(dest);
+      function fmt(p) {
+        return p.lat.toFixed(6) + ',' + p.lng.toFixed(6)
       }
-    }
 
-    function fmt(p) {
-      return p.lat.toFixed(6) + ',' + p.lng.toFixed(6);
-    }
+      function km(m) {
+        if (!isFinite(m) || m < 0) return '-'
+        if (m < 1000) return Math.round(m) + ' m'
+        return (m / 1000).toFixed(1) + ' km'
+      }
 
-    function scheduleRoute() {
-      if (routeTimer) clearTimeout(routeTimer);
-      routeTimer = setTimeout(updateRoute, 500);
-    }
+      function minutes(sec) {
+        if (!isFinite(sec) || sec <= 0) return ''
+        return Math.max(1, Math.round(sec / 60)) + ' mnt'
+      }
 
-    async function updateRoute() {
-      routeTimer = null;
-      const token = ++routeToken;
-      const hint = document.getElementById('hint');
+      function distance(a, b) {
+        if (!a || !b) return Infinity
+        return a.distanceTo(b)
+      }
 
-      if (!start || !dest) {
-        if (routeLine) {
-          map.removeLayer(routeLine);
-          routeLine = null;
+      function showToast(text) {
+        toastEl.textContent = text
+        toastEl.classList.remove('hidden')
+        if (toastTimer) clearTimeout(toastTimer)
+        toastTimer = setTimeout(function () {
+          toastEl.classList.add('hidden')
+        }, 2200)
+      }
+
+      function syncSheetHeight() {
+        var h = sheet.offsetHeight || 250
+        document.documentElement.style.setProperty('--sheet-h', h + 'px')
+      }
+
+      if (window.ResizeObserver) {
+        new ResizeObserver(function () {
+          syncSheetHeight()
+        }).observe(sheet)
+      }
+
+      function setStart(latlng, name, moveView) {
+        start = L.latLng(latlng.lat, latlng.lng)
+        startName = name || 'lokasi saya'
+        if (startMarker) map.removeLayer(startMarker)
+        startMarker = L.circleMarker(start, {
+          radius: 7,
+          color: '#ffffff',
+          weight: 3,
+          fillColor: '#22c55e',
+          fillOpacity: 1
+        }).addTo(map)
+        startMarker.bindTooltip('Awal', { direction: 'top', offset: [0, -8] })
+        if (moveView) map.setView(start, 15)
+        updateAll()
+      }
+
+      function tryLocate(moveView, silent) {
+        if (!navigator.geolocation) {
+          if (!silent) showToast('Perangkat ini tidak mendukung lokasi.')
+          return
         }
-        hint.textContent = 'Pilih titik awal dan tujuan untuk melihat rute sepeda.';
-        return;
+        navigator.geolocation.getCurrentPosition(
+          function (pos) {
+            var shouldMove = moveView && !destChosen && !userMoved
+            setStart(
+              L.latLng(pos.coords.latitude, pos.coords.longitude),
+              'lokasi saya',
+              shouldMove
+            )
+            if (!silent) showToast('Titik awal: lokasi saat ini.')
+          },
+          function () {
+            if (!silent) showToast('Gagal mengambil lokasi. Cek izin lokasi.')
+          },
+          { enableHighAccuracy: true, timeout: 12000, maximumAge: 30000 }
+        )
       }
 
-      hint.textContent = 'Menghitung rute sepeda...';
-      try {
-        const url =
-          'https://routing.openstreetmap.de/routed-bike/route/v1/cycling/' +
-          start.lng + ',' + start.lat + ';' + dest.lng + ',' + dest.lat +
-          '?overview=full&geometries=geojson';
-        const res = await fetch(url);
-        const data = await res.json();
-        if (token !== routeToken) return;
-        if (data.code !== 'Ok' || !data.routes || !data.routes.length) {
-          throw new Error(data.code || 'route kosong');
+      function updateCoordinatesOnly() {
+        var c = map.getCenter()
+        destCoordsEl.textContent = fmt(c)
+      }
+
+      function updateStartPill() {
+        if (start) {
+          startPill.textContent = 'Awal: ' + startName
+          startPill.classList.add('ok')
+        } else {
+          startPill.textContent = 'Awal: GPS jam'
+          startPill.classList.remove('ok')
+        }
+      }
+
+      function updateButtons() {
+        var ready = destChosen && !!dest
+        var canUseStart = !!(ready && start && dest && distance(start, dest) >= 30)
+        copyPrimary.disabled = !ready
+        if (!ready) {
+          copyPrimary.textContent = 'Pilih tujuan dulu'
+        } else if (canUseStart) {
+          copyPrimary.textContent = 'Salin awal & tujuan'
+        } else {
+          copyPrimary.textContent = 'Salin tujuan'
+        }
+        copyDestOnly.classList.toggle('hidden', !ready || !canUseStart)
+        copyDestOnly.disabled = !ready || !canUseStart
+      }
+
+      function updateGmaps() {
+        if (!dest) {
+          gmaps.href = 'https://www.google.com/maps'
+          return
+        }
+        if (destChosen && start) {
+          gmaps.href =
+            'https://www.google.com/maps/dir/?api=1&origin=' +
+            encodeURIComponent(fmt(start)) +
+            '&destination=' +
+            encodeURIComponent(fmt(dest)) +
+            '&travelmode=bicycling'
+        } else if (destChosen) {
+          gmaps.href =
+            'https://www.google.com/maps/search/?api=1&query=' +
+            encodeURIComponent(fmt(dest))
+        } else {
+          gmaps.href = 'https://www.google.com/maps'
+        }
+      }
+
+      function syncUrl() {
+        try {
+          var u = new URL(location.href)
+          u.searchParams.delete('q')
+          if (destChosen && dest) u.searchParams.set('dest', fmt(dest))
+          else u.searchParams.delete('dest')
+          if (start) u.searchParams.set('start', fmt(start))
+          else u.searchParams.delete('start')
+          history.replaceState(null, '', u.toString())
+        } catch (e) {
+          // ignore
+        }
+      }
+
+      function updatePlaceName() {
+        if (destName) {
+          placeNameEl.textContent = destName
+          placeNameEl.classList.remove('hidden')
+        } else {
+          placeNameEl.textContent = ''
+          placeNameEl.classList.add('hidden')
+        }
+      }
+
+      function updateAll() {
+        updateCoordinatesOnly()
+        updateStartPill()
+        updateButtons()
+        updateGmaps()
+        updatePlaceName()
+        syncUrl()
+        scheduleRoute()
+        setTimeout(syncSheetHeight, 0)
+      }
+
+      function clearRoute() {
+        if (routeLayer) {
+          map.removeLayer(routeLayer)
+          routeLayer = null
+        }
+      }
+
+      function scheduleRoute() {
+        if (routeTimer) clearTimeout(routeTimer)
+        routeTimer = setTimeout(updateRoute, 450)
+      }
+
+      function updateRoute() {
+        routeTimer = null
+        var token = ++routeToken
+
+        if (!destChosen || !dest) {
+          clearRoute()
+          routeInfo.textContent = 'Geser peta atau cari tempat untuk memilih tujuan.'
+          routeInfo.classList.remove('strong')
+          return
         }
 
-        const route = data.routes[0];
-        const coords = route.geometry.coordinates.map((c) => [c[1], c[0]]);
-        if (routeLine) map.removeLayer(routeLine);
-        routeLine = L.polyline(coords, {
-          color: '#35e06f',
-          weight: 6,
-          opacity: 0.9
-        }).addTo(map);
-        map.fitBounds(routeLine.getBounds(), { padding: [40, 40] });
+        if (!start) {
+          clearRoute()
+          routeInfo.textContent = 'Aktifkan lokasi untuk pratinjau rute sepeda. Titik tetap bisa disalin.'
+          routeInfo.classList.remove('strong')
+          return
+        }
 
-        hint.textContent =
-          'Rute sepeda: ' + (route.distance / 1000).toFixed(1) + ' km · ' +
-          Math.round(route.duration / 60) + ' menit. Copy lalu paste ke Settings.';
-      } catch (e) {
-        if (token !== routeToken) return;
-        hint.textContent = 'Rute tidak ditemukan. Titik tetap bisa di-copy.';
+        var straight = distance(start, dest)
+        if (straight < 30) {
+          clearRoute()
+          routeInfo.textContent = 'Tujuan masih di sekitar titik awal. Geser peta untuk memilih tujuan lain.'
+          routeInfo.classList.remove('strong')
+          return
+        }
+
+        routeInfo.textContent = 'Menghitung rute sepeda...'
+        routeInfo.classList.remove('strong')
+
+        var url =
+          OSRM +
+          '/' +
+          start.lng.toFixed(6) +
+          ',' +
+          start.lat.toFixed(6) +
+          ';' +
+          dest.lng.toFixed(6) +
+          ',' +
+          dest.lat.toFixed(6) +
+          '?overview=full&geometries=geojson'
+
+        fetch(url)
+          .then(function (res) { return res.json() })
+          .then(function (data) {
+            if (token !== routeToken) return
+            if (!data || data.code !== 'Ok' || !data.routes || !data.routes.length) {
+              throw new Error(data && data.code ? data.code : 'route kosong')
+            }
+            var route = data.routes[0]
+            var coords = route.geometry.coordinates.map(function (c) {
+              return [c[1], c[0]]
+            })
+            clearRoute()
+            var casing = L.polyline(coords, {
+              color: '#0f172a',
+              weight: 10,
+              opacity: 0.55,
+              lineJoin: 'round',
+              lineCap: 'round'
+            })
+            var line = L.polyline(coords, {
+              color: '#f5b942',
+              weight: 5,
+              opacity: 1,
+              lineJoin: 'round',
+              lineCap: 'round'
+            })
+            routeLayer = L.layerGroup([casing, line]).addTo(map)
+
+            var dur = minutes(route.duration)
+            routeInfo.textContent =
+              'Rute sepeda ' + km(route.distance) + (dur ? ' · ' + dur : '') +
+              ' · dari ' + startName
+            routeInfo.classList.add('strong')
+          })
+          .catch(function () {
+            if (token !== routeToken) return
+            clearRoute()
+            routeInfo.textContent = 'Rute tidak ditemukan. Titik tetap bisa disalin.'
+            routeInfo.classList.remove('strong')
+          })
       }
-    }
 
-    function update() {
-      if (start) ensureStartMarker();
-      if (dest) ensureDestMarker();
+      function renderResults(items, query) {
+        resultsEl.innerHTML = ''
+        if (!items.length) {
+          var empty = document.createElement('div')
+          empty.className = 'result-state'
+          empty.textContent = 'Tempat tidak ditemukan untuk "' + query + '".'
+          resultsEl.appendChild(empty)
+          resultsEl.classList.remove('hidden')
+          return
+        }
+        items.forEach(function (item) {
+          var lat = Number(item.lat)
+          var lon = Number(item.lon)
+          if (!isFinite(lat) || !isFinite(lon)) return
+          var btn = document.createElement('button')
+          btn.type = 'button'
+          btn.className = 'result'
+          var name = document.createElement('span')
+          name.className = 'result-name'
+          name.textContent = item.name || (item.display_name || '').split(',')[0] || 'Tempat'
+          var sub = document.createElement('span')
+          sub.className = 'result-sub'
+          sub.textContent = item.display_name || ''
+          btn.appendChild(name)
+          btn.appendChild(sub)
+          btn.addEventListener('click', function () {
+            userMoved = false
+            destChosen = true
+            destName = name.textContent
+            dest = L.latLng(lat, lon)
+            map.setView(dest, 16)
+            resultsEl.classList.add('hidden')
+            updateAll()
+          })
+          resultsEl.appendChild(btn)
+        })
+        resultsEl.classList.remove('hidden')
+      }
 
-      const lines = [];
-      lines.push('Awal : ' + (start ? fmt(start) : '-'));
-      lines.push('Tujuan: ' + (dest ? fmt(dest) : '-'));
-      document.getElementById('coords').textContent = lines.join('\n');
+      function runSearch(query, autoSelectFirst) {
+        var q = (query || '').trim()
+        if (!q || searchBusy) return
+        searchBusy = true
+        searchBtn.disabled = true
+        resultsEl.innerHTML = '<div class="result-state">Mencari tempat...</div>'
+        resultsEl.classList.remove('hidden')
 
-      const g = document.getElementById('gmaps');
-      if (start && dest) {
-        g.href = 'https://www.google.com/maps/dir/?api=1&origin=' + fmt(start) + '&destination=' + fmt(dest) + '&travelmode=bicycling';
-      } else if (dest || start) {
-        const p = dest || start;
-        g.href = 'https://www.google.com/maps/search/?api=1&query=' + fmt(p);
+        var url =
+          NOMINATIM +
+          '?format=jsonv2&limit=6&accept-language=id&q=' +
+          encodeURIComponent(q)
+
+        fetch(url, { headers: { Accept: 'application/json' } })
+          .then(function (res) { return res.json() })
+          .then(function (items) {
+            searchBusy = false
+            searchBtn.disabled = false
+            if (!Array.isArray(items)) items = []
+            if (autoSelectFirst && items.length) {
+              var first = items[0]
+              var lat = Number(first.lat)
+              var lon = Number(first.lon)
+              if (isFinite(lat) && isFinite(lon)) {
+                userMoved = false
+                destChosen = true
+                destName = first.name || (first.display_name || '').split(',')[0] || ''
+                dest = L.latLng(lat, lon)
+                map.setView(dest, 16)
+                resultsEl.classList.add('hidden')
+                updateAll()
+                return
+              }
+            }
+            renderResults(items, q)
+          })
+          .catch(function () {
+            searchBusy = false
+            searchBtn.disabled = false
+            resultsEl.innerHTML = '<div class="result-state">Pencarian gagal. Coba lagi.</div>'
+            resultsEl.classList.remove('hidden')
+          })
+      }
+
+      function copyText(text, button) {
+        function done() {
+          showToast('Koordinat tersalin. Tempel di Settings.')
+          if (button) {
+            if (copyTimer) clearTimeout(copyTimer)
+            var old = button.textContent
+            button.textContent = 'Tersalin ✓'
+            button.classList.add('success')
+            copyTimer = setTimeout(function () {
+              button.textContent = old
+              button.classList.remove('success')
+            }, 1800)
+          }
+        }
+        function fallback() {
+          var ta = document.createElement('textarea')
+          ta.value = text
+          ta.setAttribute('readonly', '')
+          ta.style.position = 'fixed'
+          ta.style.opacity = '0'
+          document.body.appendChild(ta)
+          ta.select()
+          try { document.execCommand('copy') } catch (e) { /* ignore */ }
+          document.body.removeChild(ta)
+          done()
+        }
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(done, fallback)
+        } else {
+          fallback()
+        }
+      }
+
+      // Interaction: tap moves the pin to the tapped spot
+      map.on('click', function (e) {
+        resultsEl.classList.add('hidden')
+        userMoved = true
+        destChosen = true
+        destName = ''
+        dest = L.latLng(e.latlng.lat, e.latlng.lng)
+        destCoordsEl.textContent = fmt(dest)
+        map.panTo(e.latlng)
+        updateAll()
+      })
+
+      map.on('dragstart', function () {
+        userMoved = true
+        destChosen = true
+        destName = ''
+      })
+
+      map.on('move', function () {
+        updateCoordinatesOnly()
+      })
+
+      map.on('moveend', function () {
+        if (userMoved || destChosen) destChosen = true
+        dest = map.getCenter()
+        updateAll()
+      })
+
+      document.getElementById('searchForm').addEventListener('submit', function (e) {
+        e.preventDefault()
+        runSearch(searchInput.value, false)
+      })
+
+      document.getElementById('locateBtn').addEventListener('click', function () {
+        var wasChosen = destChosen
+        tryLocate(!wasChosen, false)
+      })
+
+      document.getElementById('zoomIn').addEventListener('click', function () {
+        map.zoomIn()
+      })
+
+      document.getElementById('zoomOut').addEventListener('click', function () {
+        map.zoomOut()
+      })
+
+      copyPrimary.addEventListener('click', function () {
+        if (!destChosen) {
+          showToast('Geser peta atau cari tempat dulu.')
+          return
+        }
+        var d = map.getCenter()
+        dest = L.latLng(d.lat, d.lng)
+        var includeStart = !!(start && dest.distanceTo(start) >= 30)
+        var text = includeStart ? fmt(start) + ' | ' + fmt(dest) : fmt(dest)
+        copyText(text, copyPrimary)
+      })
+
+      copyDestOnly.addEventListener('click', function () {
+        if (!destChosen) return
+        var d = map.getCenter()
+        dest = L.latLng(d.lat, d.lng)
+        copyText(fmt(dest), copyDestOnly)
+      })
+
+      window.addEventListener('resize', syncSheetHeight)
+
+      // Initial state
+      var startParam = parseCoord(params.get('start'))
+      var destParam = parseCoord(params.get('dest'))
+      var title = (params.get('title') || '').trim()
+      var q = (params.get('q') || '').trim()
+
+      if (title) {
+        document.title = title + ' · Pilih Tujuan · BikeNav'
+        planTitle.textContent = 'Rute: ' + title
+        planTitle.classList.remove('hidden')
+      }
+
+      if (destParam) {
+        dest = destParam
+        destChosen = true
+        map.setView(dest, 14)
+      } else if (startParam) {
+        map.setView(startParam, 14)
       } else {
-        g.href = 'https://www.google.com/maps';
+        map.setView(DEFAULT_CENTER, 11)
       }
 
-      scheduleRoute();
-    }
-
-    function setMode(next) {
-      mode = next;
-      document.getElementById('modeStart').classList.toggle('active', mode === 'start');
-      document.getElementById('modeDest').classList.toggle('active', mode === 'dest');
-    }
-
-    map.on('click', (e) => {
-      if (mode === 'start') {
-        start = e.latlng;
+      if (startParam) {
+        start = startParam
+        startName = 'titik awal'
+        startMarker = L.circleMarker(start, {
+          radius: 7,
+          color: '#ffffff',
+          weight: 3,
+          fillColor: '#22c55e',
+          fillOpacity: 1
+        }).addTo(map)
+        startMarker.bindTooltip('Awal', { direction: 'top', offset: [0, -8] })
       } else {
-        dest = e.latlng;
+        tryLocate(!destParam && !q, true)
       }
-      update();
-    });
 
-    document.getElementById('modeStart').addEventListener('click', () => setMode('start'));
-    document.getElementById('modeDest').addEventListener('click', () => setMode('dest'));
-
-    document.getElementById('loc').addEventListener('click', () => {
-      if (!navigator.geolocation) {
-        alert('Geolocation tidak didukung browser ini');
-        return;
+      if (!destParam) {
+        dest = map.getCenter()
       }
-      navigator.geolocation.getCurrentPosition(
-        (pos) => {
-          const p = L.latLng(pos.coords.latitude, pos.coords.longitude);
-          if (mode === 'start') start = p; else dest = p;
-          map.setView(p, 15);
-          update();
-        },
-        () => alert('Gagal ambil lokasi. Pastikan izin lokasi aktif.'),
-        { enableHighAccuracy: true, timeout: 15000 }
-      );
-    });
 
-    document.getElementById('copy').addEventListener('click', async () => {
-      if (!start || !dest) {
-        alert('Pilih titik awal dan tujuan dulu');
-        return;
+      updateAll()
+      syncSheetHeight()
+      setTimeout(syncSheetHeight, 250)
+
+      if (q && !destParam) {
+        searchInput.value = q
+        runSearch(q, true)
       }
-      const text = fmt(start) + ' | ' + fmt(dest);
-      try {
-        await navigator.clipboard.writeText(text);
-      } catch (e) {
-        const ta = document.createElement('textarea');
-        ta.value = text;
-        document.body.appendChild(ta);
-        ta.select();
-        document.execCommand('copy');
-        document.body.removeChild(ta);
-      }
-      const btn = document.getElementById('copy');
-      btn.textContent = 'Copied!';
-      setTimeout(() => { btn.textContent = 'Copy'; }, 1500);
-    });
-
-    if (start && dest) {
-      map.fitBounds([start, dest], { padding: [40, 40] });
-    } else if (start || dest) {
-      map.setView(start || dest, 15);
-    }
-
-    update();
+    })()
   </script>
 </body>
 </html>

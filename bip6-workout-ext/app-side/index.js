@@ -8,7 +8,7 @@ const messageBuilder = new MessageBuilder()
 const NOMINATIM = 'https://nominatim.openstreetmap.org/search'
 const OSRM = 'https://routing.openstreetmap.de/routed-bike/route/v1/cycling'
 const TILE_BASE = 'https://tiles.openfreemap.org/planet/latest'
-const UA = 'BikeNavEXT/1.8 (personal Zepp OS project)'
+const UA = 'BikeNavEXT/1.11.1 (personal Zepp OS project)'
 const MAP_TTL = 10 * 60 * 1000
 const MAP_MAX_TILES = 12
 const MAP_CORRIDOR_M = 400
@@ -21,6 +21,7 @@ let tileLogged = false
 let debugLines = []
 let changeTimer = null
 let previewBusy = false
+let previewQueued = false
 
 function two(n) {
   return n < 10 ? '0' + n : '' + n
@@ -34,13 +35,29 @@ function clock() {
 function dbg(msg) {
   debugLines.push(clock() + ' ' + msg)
   if (debugLines.length > 12) debugLines.shift()
+  console.log('bikenav-side', msg)
+}
+
+function kmText(m) {
+  if (!isFinite(m) || m < 0) return '-'
+  if (m < 1000) return Math.round(m) + ' m'
+  return (m / 1000).toFixed(1) + ' km'
+}
+
+function setRouteStatus(text, kind) {
   try {
-    settings.settingsStorage.setItem('debugLog', JSON.stringify(debugLines))
-    settings.settingsStorage.setItem('cmdStatus', msg)
+    settings.settingsStorage.setItem('routeStatus', text || '')
+    settings.settingsStorage.setItem('routeStatusKind', kind || 'idle')
   } catch (e) {
     // ignore
   }
-  console.log('bikenav-side', msg)
+}
+
+function friendlyError(e, fallback) {
+  const msg = e && e.message ? e.message : ''
+  if (/timeout/i.test(msg)) return 'Koneksi timeout. Coba lagi.'
+  if (/tidak ditemukan/i.test(msg)) return msg
+  return fallback || 'Gagal menyiapkan rute.'
 }
 
 function delay(ms) {
@@ -619,10 +636,14 @@ function staticMapUrl(a, b, routePts) {
   let polyline = ''
   if (routePts && routePts.length >= 2) {
     const coords = []
-    for (let i = 0; i < routePts.length; i++) {
+    const step = Math.max(1, Math.ceil(routePts.length / 120))
+    for (let i = 0; i < routePts.length; i += step) {
       coords.push(routePts[i][1].toFixed(6) + ',' + routePts[i][0].toFixed(6))
     }
-    polyline = '&pl=c:35e06f,w:6,' + coords.join(',')
+    const last = routePts[routePts.length - 1]
+    const lastText = last[1].toFixed(6) + ',' + last[0].toFixed(6)
+    if (coords[coords.length - 1] !== lastText) coords.push(lastText)
+    polyline = '&pl=c:f5b942,w:7,' + coords.join(',')
   }
 
   return (
@@ -630,7 +651,7 @@ function staticMapUrl(a, b, routePts) {
     center +
     '&z=' +
     zoom +
-    '&l=map&size=600,300&pt=' +
+    '&l=map&size=600,360&pt=' +
     points.join('~') +
     polyline +
     '&t=' +
@@ -647,51 +668,104 @@ function clearPreview() {
 }
 
 async function refreshPreview() {
-  if (previewBusy) return
+  if (previewBusy) {
+    previewQueued = true
+    return
+  }
   previewBusy = true
 
   try {
-    const destQ = settings.settingsStorage.getItem('destQuery') || ''
-    const originQ = settings.settingsStorage.getItem('originQuery') || ''
+    const destQ = (settings.settingsStorage.getItem('destQuery') || '').trim()
+    const originQ = (settings.settingsStorage.getItem('originQuery') || '').trim()
+    const title = (settings.settingsStorage.getItem('routeTitle') || '').trim()
 
     if (!destQ) {
       clearPreview()
+      setRouteStatus('Isi tujuan lalu simpan rute.', 'idle')
       return
     }
 
-    const dest = await geocode(destQ)
-    let origin = null
-    if (originQ) {
-      await delay(1100)
-      origin = await geocode(originQ)
+    setRouteStatus('Menyiapkan rute...', 'busy')
+
+    let dest = null
+    try {
+      dest = await geocode(destQ)
+    } catch (e) {
+      dbg('preview dest err ' + (e && e.message ? e.message : e))
+      clearPreview()
+      setRouteStatus(friendlyError(e, 'Tujuan tidak ditemukan.'), 'error')
+      return
     }
+
+    let origin = null
+    let originFailed = false
+    if (originQ) {
+      try {
+        await delay(1100)
+        origin = await geocode(originQ)
+      } catch (e) {
+        originFailed = true
+        dbg('preview origin err ' + (e && e.message ? e.message : e))
+      }
+    }
+
+    setRouteStatus('Menghitung rute sepeda...', 'busy')
 
     let routePts = null
     let dist = -1
+    let dur = -1
     if (origin) {
       try {
         const route = await computeRoute(origin.lat, origin.lon, dest)
         routePts = route.pts
         dist = route.totalM
+        dur = route.totalS
       } catch (e) {
         dbg('preview route err ' + (e && e.message ? e.message : e))
-      }
-      if (dist < 0) {
-        dist = Math.round(haversine([origin.lat, origin.lon], [dest.lat, dest.lon]))
+        dist = Math.round(
+          haversine([origin.lat, origin.lon], [dest.lat, dest.lon])
+        )
       }
     }
 
     const url = staticMapUrl(origin, dest, routePts)
+    const previewData = {
+      title,
+      dest,
+      origin,
+      url,
+      dist,
+      dur,
+      hasRoute: !!routePts,
+      destQuery: destQ,
+      originQuery: originQ,
+      originSource: origin ? 'manual' : 'none',
+      v: 2,
+      updated: Date.now()
+    }
 
-    settings.settingsStorage.setItem(
-      'preview',
-      JSON.stringify({ origin, dest, url, dist, hasRoute: !!routePts, updated: Date.now() })
-    )
+    settings.settingsStorage.setItem('preview', JSON.stringify(previewData))
     dbg('preview ready' + (routePts ? ' + route' : ''))
+
+    if (origin && routePts) {
+      const durText = dur > 0 ? ' · ' + Math.max(1, Math.round(dur / 60)) + ' mnt' : ''
+      setRouteStatus('Rute siap · ' + kmText(dist) + durText, 'ok')
+    } else if (origin) {
+      setRouteStatus('Titik siap · rute sepeda tidak ditemukan.', 'warn')
+    } else if (originFailed) {
+      setRouteStatus('Awal tidak ditemukan · tujuan tetap tersimpan.', 'warn')
+    } else {
+      setRouteStatus('Tujuan siap · tambahkan awal untuk pratinjau rute.', 'warn')
+    }
   } catch (e) {
     dbg('preview err ' + (e && e.message ? e.message : e))
+    setRouteStatus(friendlyError(e, 'Gagal menyiapkan pratinjau.'), 'error')
   } finally {
     previewBusy = false
+    if (previewQueued) {
+      previewQueued = false
+      setTimeout(refreshPreview, 0)
+    }
   }
 }
 
@@ -884,6 +958,7 @@ AppSideService({
             result: {
               destQuery: settings.settingsStorage.getItem('destQuery') || '',
               originQuery: settings.settingsStorage.getItem('originQuery') || '',
+              title: settings.settingsStorage.getItem('routeTitle') || '',
               revision: settings.settingsStorage.getItem('configRevision') || '',
               configKey: configKey()
             }
@@ -899,11 +974,27 @@ AppSideService({
     })
 
     settings.settingsStorage.addListener('change', ({ key, newValue }) => {
-      if (key === 'destQuery' || key === 'originQuery') {
-        dbg(key + ' saved')
+      if (key === 'saveNonce') {
+        dbg('save trigger ' + newValue)
         onConfigChanged()
       }
     })
+
+    try {
+      const hasDest = !!settings.settingsStorage.getItem('destQuery')
+      let saved = null
+      try {
+        saved = JSON.parse(settings.settingsStorage.getItem('preview') || 'null')
+      } catch (e) {
+        saved = null
+      }
+      const age = saved && saved.updated ? Date.now() - saved.updated : Infinity
+      if (hasDest && (!saved || saved.v !== 2 || age > 15 * 60 * 1000)) {
+        setTimeout(refreshPreview, 400)
+      }
+    } catch (e) {
+      // ignore
+    }
 
     try {
       messageBuilder.sendShake()

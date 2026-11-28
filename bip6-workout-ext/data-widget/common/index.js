@@ -1208,7 +1208,8 @@ function requestDest() {
     .request({ method: 'GET_DEST' }, { timeout: 5000 })
     .then((res) => {
       const d = res && res.result
-      destName = (d && d.destQuery) || ''
+      const dDest = (d && d.destQuery) || ''
+      destName = dDest ? (d.title || dDest) : ''
       latestConfigKey = (d && d.configKey) || ''
       if (!route) {
         if (destName) {

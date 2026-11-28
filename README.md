@@ -75,6 +75,10 @@ Bip 6 memakai GPS **single-band**. Untuk fix yang cepat:
 ## Fitur navigasi
 
 - Rute sepeda dari HP (Nominatim + OSRM) dikirim lewat BLE
+- **Settings satu halaman**: judul opsional, pratinjau rute, tombol pilih titik,
+  kolom koordinat, dan tombol simpan
+- **Map Picker**: geser pin di tengah, cari tempat, lokasi saya, pratinjau rute
+  sepeda, lalu salin `awal | tujuan` ke Settings
 - Map-matching per segmen, progress, sisa jarak
 - Panah belokan, nama jalan, getar 100 m sebelum belokan
 - Deteksi off-route + reroute otomatis
@@ -85,7 +89,7 @@ Bip 6 memakai GPS **single-band**. Untuk fix yang cepat:
 - Cache peta di sisi HP; data peta dikirim sekali per area rute
 
 Permission yang dipakai: `data:user.hd.workout`, `device:os.geolocation`,
-`device:os.compass`.
+`device:os.compass`, `device:os.local_storage`.
 
 Peta vektor: © OpenFreeMap · © OpenMapTiles · Data © OpenStreetMap contributors.
 
@@ -95,6 +99,7 @@ Peta vektor: © OpenFreeMap · © OpenMapTiles · Data © OpenStreetMap contribu
 - [x] Workout Extension berjalan di Bip 6
 - [ ] Diagnostik GPS lengkap (AGPS age, CN0, mode)
 - [x] Kirim rute dari HP (Gmaps share → OSRM bike route)
+- [x] Settings satu halaman + Map Picker yang lebih jelas
 - [x] Peta mini + map-matching + getar sebelum belokan
 - [x] Dynamic reroute
 - [x] Mode heading-up dengan kompas
