@@ -171,29 +171,21 @@
       display: flex;
       align-items: center;
       justify-content: center;
-      gap: 7px;
       width: 100%;
       margin: 0 0 7px;
-      padding: 2px 0 3px;
+      padding: 3px 0 5px;
       border: 0;
       background: none;
       color: var(--muted);
-      font-size: 10px;
-      font-weight: 700;
-      letter-spacing: .03em;
       cursor: pointer;
       touch-action: none;
     }
     .handle-bar {
-      width: 34px;
+      width: 40px;
       height: 4px;
       border-radius: 999px;
-      background: #334155;
-      transition: transform .2s ease;
+      background: #475569;
     }
-    #sheet.expanded .handle-bar { transform: rotate(0deg); }
-    #handleChevron { font-size: 12px; transition: transform .2s ease; }
-    #sheet.expanded #handleChevron { transform: rotate(180deg); }
 
     .plan {
       margin-bottom: 5px;
@@ -354,10 +346,8 @@
   </div>
 
   <div id="sheet">
-    <button id="handleBtn" type="button" aria-expanded="false" aria-controls="sheetDetails">
+    <button id="handleBtn" type="button" aria-label="Buka detail rute" aria-expanded="false" aria-controls="sheetDetails">
       <span class="handle-bar"></span>
-      <span id="handleText">Detail</span>
-      <span id="handleChevron">⌃</span>
     </button>
     <div id="planTitle" class="plan hidden"></div>
     <div class="sheet-top">
@@ -411,7 +401,6 @@
       var copyDestOnly = document.getElementById('copyDestOnly')
       var viewRoute = document.getElementById('viewRoute')
       var handleBtn = document.getElementById('handleBtn')
-      var handleText = document.getElementById('handleText')
       var sheetDetails = document.getElementById('sheetDetails')
       var gmaps = document.getElementById('gmaps')
       var planTitle = document.getElementById('planTitle')
@@ -449,7 +438,10 @@
         sheet.classList.toggle('expanded', !collapsed)
         sheetDetails.classList.toggle('hidden', collapsed)
         handleBtn.setAttribute('aria-expanded', String(!collapsed))
-        handleText.textContent = collapsed ? 'Detail' : 'Tutup'
+        handleBtn.setAttribute(
+          'aria-label',
+          collapsed ? 'Buka detail rute' : 'Tutup detail rute'
+        )
         setTimeout(syncSheetHeight, 0)
         setTimeout(syncSheetHeight, 260)
       }

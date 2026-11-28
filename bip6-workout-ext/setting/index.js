@@ -151,18 +151,35 @@ function sectionLabel(text) {
 }
 
 function clearButton(onClick) {
-  return View({ style: { width: '72px' } }, [
-    Button({
-      label: 'Hapus',
-      color: 'secondary',
+  return View(
+    {
       style: {
-        borderRadius: '8px',
-        fontSize: '11px',
-        padding: '5px 6px'
+        padding: '5px 10px',
+        borderRadius: '999px',
+        backgroundColor: '#fef2f2',
+        border: '1px solid #fecaca'
       },
       onClick: onClick
-    })
-  ])
+    },
+    [
+      Text(
+        { style: { fontSize: '10px', fontWeight: '800', color: '#b91c1c' } },
+        'Hapus'
+      )
+    ]
+  )
+}
+
+function storageHas(store, key) {
+  try {
+    if (typeof store.toObject === 'function') {
+      const all = store.toObject()
+      return Object.prototype.hasOwnProperty.call(all, key)
+    }
+  } catch (e) {
+    // ignore
+  }
+  return !!store.getItem(key)
 }
 
 function card(children) {
@@ -189,21 +206,18 @@ AppSettingsPage({
     const savedDest = (store.getItem('destQuery') || '').trim()
     const savedOrigin = (store.getItem('originQuery') || '').trim()
 
-    if (store.getItem('draftReady') !== '1') {
-      const existing = store.getItem('coordText')
-      if (!existing) {
-        store.setItem(
-          'coordText',
-          savedDest ? (savedOrigin ? savedOrigin + ' | ' + savedDest : savedDest) : ''
-        )
-      }
-      const existingTitle = store.getItem('titleText')
-      if (!existingTitle) store.setItem('titleText', savedTitle)
-      store.setItem('draftReady', '1')
-    }
+    const coordText = storageHas(store, 'coordText')
+      ? store.getItem('coordText') || ''
+      : savedDest
+        ? savedOrigin
+          ? savedOrigin + ' | ' + savedDest
+          : savedDest
+        : ''
 
-    const coordText = store.getItem('coordText') || ''
-    const titleText = store.getItem('titleText') || ''
+    const titleText = storageHas(store, 'titleText')
+      ? store.getItem('titleText') || ''
+      : savedTitle
+
     const draft = parseInput(coordText)
     const dirty =
       (draft.origin || '') !== savedOrigin ||
@@ -560,8 +574,16 @@ AppSettingsPage({
             padding: '13px'
           },
           onClick: () => {
-            const raw = (store.getItem('coordText') || '').trim()
-            const title = (store.getItem('titleText') || '').trim()
+            const raw = (
+              (storageHas(store, 'coordText')
+                ? store.getItem('coordText')
+                : coordText) || ''
+            ).trim()
+            const title = (
+              (storageHas(store, 'titleText')
+                ? store.getItem('titleText')
+                : titleText) || ''
+            ).trim()
             const nonce = String(Date.now()) + ':' + Math.random().toString(36).slice(2, 7)
 
             if (!raw) {
