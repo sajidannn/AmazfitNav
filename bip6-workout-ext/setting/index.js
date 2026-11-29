@@ -376,10 +376,15 @@ AppSettingsPage({
             ]
           ),
           TextInput({
-            value: titleText,
+            multiline: true,
+            rows: 2,
+            value: titleText || '\u00A0',
             placeholder: 'Contoh: Rumah ke kantor',
             maxLength: 80,
-            onChange: (val) => store.setItem('titleText', val || '')
+            onChange: (val) => {
+              const clean = (val || '').replace(/^\u00A0+/, '').replace(/^\s+/, '')
+              store.setItem('titleText', clean)
+            }
           }),
           Text(
             { style: { fontSize: '10px', color: FAINT } },
@@ -500,62 +505,54 @@ AppSettingsPage({
             ]
           ),
           View(
-            {
-              style: {
-                display: 'flex',
-                flexDirection: 'row',
-                gap: '8px',
-                alignItems: 'center'
-              }
-            },
+            { style: { width: '132px' } },
             [
-              View(
-                { style: { width: '112px', flexShrink: 0 } },
-                [
-                  Link(
-                    { source: picker },
-                    View(
+              Link(
+                { source: picker },
+                View(
+                  {
+                    style: {
+                      width: '100%',
+                      backgroundColor: BLUE,
+                      borderRadius: '10px',
+                      padding: '11px 8px',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center'
+                    }
+                  },
+                  [
+                    Text(
                       {
                         style: {
-                          width: '100%',
-                          backgroundColor: BLUE,
-                          borderRadius: '10px',
-                          padding: '11px 6px',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center'
+                          fontSize: '13px',
+                          fontWeight: '700',
+                          color: '#ffffff',
+                          textAlign: 'center'
                         }
                       },
-                      [
-                        Text(
-                          {
-                            style: {
-                              fontSize: '13px',
-                              fontWeight: '700',
-                              color: '#ffffff',
-                              textAlign: 'center'
-                            }
-                          },
-                          'Pilih di peta'
-                        )
-                      ]
+                      'Pilih di peta'
                     )
-                  )
-                ]
-              ),
-              View(
-                { style: { flex: '1' } },
-                [
-                  TextInput({
-                    value: coordText,
-                    placeholder: 'Tempel hasil peta / nama tempat',
-                    maxLength: 500,
-                    onChange: (val) => store.setItem('coordText', val || '')
-                  })
-                ]
+                  ]
+                )
               )
             ]
           ),
+          Text(
+            { style: { fontSize: '10px', fontWeight: '700', color: SUB } },
+            'Koordinat / nama tempat'
+          ),
+          TextInput({
+            multiline: true,
+            rows: 3,
+            value: coordText || '\u00A0',
+            placeholder: 'Tempel hasil peta / nama tempat',
+            maxLength: 500,
+            onChange: (val) => {
+              const clean = (val || '').replace(/^\u00A0+/, '').replace(/^\s+/, '')
+              store.setItem('coordText', clean)
+            }
+          }),
           Text(
             { style: { fontSize: '10px', color: FAINT, lineHeight: '15px' } },
             'Geser pin di peta lalu Salin. Bisa ketik nama tempat, atau "awal | tujuan".'
