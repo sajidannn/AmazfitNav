@@ -50,6 +50,10 @@ let compassCalibrated = false
 let compassAvailable = true
 let lastCompassAt = 0
 let gpsCourse = null
+let gpsCourseAt = 0
+let gpsSpeed = 0
+let paused = false
+let routeToken = 0
 let prevFix = null
 let viewMode = 'heading'
 let mapRotation = 0
@@ -254,9 +258,11 @@ function bearingAt(index) {
 }
 
 function activeHeading() {
+  // GPS mencerminkan arah sepeda, kompas hanya arah jam (pergelangan). Saat
+  // bergerak, pakai GPS; kompas hanya untuk pelan/berhenti atau saat GPS basi.
+  if (gpsSpeed > 2 && gpsCourse !== null && Date.now() - gpsCourseAt < 8000) return gpsCourse
   if (compassHeading !== null && Date.now() - lastCompassAt < 8000) return compassHeading
-  if (gpsCourse !== null) return gpsCourse
-  return null
+  return gpsCourse
 }
 
 function setWarn(text) {
@@ -317,7 +323,7 @@ function onCompassChange() {
     updateHeadingUi()
     if (
       compassHeading !== null &&
-      Math.abs(angleDiff(compassHeading, lastDrawnHeading)) >= 1.5
+      Math.abs(angleDiff(compassHeading, lastDrawnHeading)) >= 4
     ) {
       redrawThrottled()
     }
@@ -410,10 +416,14 @@ function onGeoChange() {
         const moved = haversine(prevFix[0], prevFix[1], userLat, userLon)
         const elapsed = Date.now() - prevFix[2]
         if (moved > 8 || elapsed > 5000) {
+          if (elapsed > 0) gpsSpeed = moved / (elapsed / 1000)
           if (moved > 3) {
             gpsCourse = bearingDegrees(prevFix[0], prevFix[1], userLat, userLon)
+            gpsCourseAt = Date.now()
           }
           prevFix = [userLat, userLon, Date.now()]
+        } else if (Date.now() - prevFix[2] > 10000) {
+          gpsSpeed = 0
         }
       } else {
         prevFix = [userLat, userLon, Date.now()]
@@ -424,7 +434,7 @@ function onGeoChange() {
       }
       if (route) {
         updateNext()
-        redraw()
+        if (!paused) redraw()
       }
     } else {
       if (!statusText) setStatus('Menunggu GPS...', 0)
@@ -1021,18 +1031,18 @@ function projectOnSegment(lat, lon, a, b) {
 
   const bx = (b[1] - a[1]) * mPerDegLon
   const by = (b[0] - a[0]) * mPerDegLat
-  const px = (lon - a[1]) * mPerDegLon
-  const py = (lat - a[0]) * mPerDegLat
+  const pxx = (lon - a[1]) * mPerDegLon
+  const pyy = (lat - a[0]) * mPerDegLat
 
   const dx = bx
   const dy = by
   const len2 = dx * dx + dy * dy
-  let t = len2 > 0 ? (px * dx + py * dy) / len2 : 0
+  let t = len2 > 0 ? (pxx * dx + pyy * dy) / len2 : 0
   t = Math.max(0, Math.min(1, t))
 
   const qx = t * dx
   const qy = t * dy
-  const dist = Math.sqrt((px - qx) * (px - qx) + (py - qy) * (py - qy))
+  const dist = Math.sqrt((pxx - qx) * (pxx - qx) + (pyy - qy) * (pyy - qy))
 
   return { t, dist }
 }
@@ -1128,7 +1138,7 @@ function updateNext() {
   let next = null
   let nextIndex = -1
   for (let i = 0; i < steps.length; i++) {
-    if (steps[i].at > progress + 5) {
+    if (steps[i].at > progress - 15) {
       next = steps[i]
       nextIndex = i
       break
@@ -1156,7 +1166,13 @@ function updateNext() {
   setText(nextLabel, distText)
   setText(streetLabel, name)
 
-  if (distTo <= 100 && distTo > 0 && lastBuzzStep !== nextIndex) {
+  if (
+    distTo <= 100 &&
+    distTo > 0 &&
+    lastBuzzStep !== nextIndex &&
+    next.turn !== 'S' &&
+    next.turn !== 'D'
+  ) {
     lastBuzzStep = nextIndex
     vibrate()
     dbg('buzz ' + distTo + 'm')
@@ -1232,6 +1248,7 @@ function requestRoute(lat, lon, force, preview) {
   if (!force && now - lastRouteAttempt < 15000) return
   lastRouteAttempt = now
   routePending = true
+  const token = ++routeToken
   setStage('route', preview ? 'preview' : 'gps')
   setStatus('Mencari rute...', 0)
 
@@ -1240,6 +1257,7 @@ function requestRoute(lat, lon, force, preview) {
   messageBuilder
     .request({ method: 'GET_ROUTE', params }, { timeout: 30000 })
     .then((res) => {
+      if (token !== routeToken) return
       routePending = false
       if (res && res.error) {
         offRoute = false
@@ -1288,6 +1306,7 @@ function requestRoute(lat, lon, force, preview) {
       vibrate()
     })
     .catch((e) => {
+      if (token !== routeToken) return
       routePending = false
       offRoute = false
       offRouteSince = 0
@@ -1310,6 +1329,7 @@ function schedulePreview() {
 function retryAll() {
   dbg('TAP retry')
   routePending = false
+  routeToken++
   lastRouteAttempt = 0
   offRoute = false
   offRouteSince = 0
@@ -1538,6 +1558,7 @@ DataWidget({
 
   onResume() {
     console.log(TAG, 'onResume')
+    paused = false
     try {
       if (geo) geo.start()
     } catch (e) {
@@ -1573,6 +1594,7 @@ DataWidget({
 
   onPause() {
     console.log(TAG, 'onPause')
+    paused = true
     stopCompass()
   },
 

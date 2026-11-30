@@ -13,7 +13,8 @@ const MAP_TTL = 10 * 60 * 1000
 const MAP_MAX_TILES = 12
 const MAP_CORRIDOR_M = 400
 
-let geocodeCache = { query: '', result: null, ts: 0 }
+let geocodeCache = new Map()
+let lastNominatimAt = 0
 let routeCache = { key: '', result: null, ts: 0 }
 let mapCache = {}
 let tileCache = {}
@@ -102,6 +103,9 @@ function parseLatLon(text) {
   if (!m) return null
   const lat = normCoord(Number(m[1]))
   const lon = normCoord(Number(m[2]))
+  if (!isFinite(lat) || !isFinite(lon) || lat < -90 || lat > 90 || lon < -180 || lon > 180) {
+    return null
+  }
   return { lat, lon, name: lat + ',' + lon }
 }
 
@@ -137,9 +141,14 @@ async function geocode(query) {
   if (direct) return direct
 
   const now = Date.now()
-  if (geocodeCache.result && geocodeCache.query === query && now - geocodeCache.ts < 3600000) {
-    return geocodeCache.result
+  const cached = geocodeCache.get(query)
+  if (cached && now - cached.ts < 3600000) {
+    return cached.result
   }
+  // Hormati batas Nominatim 1 req/detik antar query berbeda.
+  const gap = now - lastNominatimAt
+  if (gap < 1100) await delay(1100 - gap)
+  lastNominatimAt = Date.now()
 
   const url = NOMINATIM + '?format=json&limit=1&q=' + encodeURIComponent(query)
   dbg('nominatim start')
@@ -157,7 +166,8 @@ async function geocode(query) {
     name: item.display_name || query
   }
 
-  geocodeCache = { query, result, ts: now }
+  if (geocodeCache.size >= 16) geocodeCache.clear()
+  geocodeCache.set(query, { result, ts: now })
   return result
 }
 
@@ -175,24 +185,67 @@ function haversine(a, b) {
 
 function simplify(points, minM, maxPts) {
   if (points.length <= 2) return points
+  void minM
+  // Douglas-Peucker: selalu pertahankan simpangan maksimal per segmen, beda
+  // dengan thinning indeks yang bisa membuang titik sudut jalan. Mulai dari
+  // toleransi 5 m, naik bertahap sampai <= maxPts (target ~250 seperti semula).
+  const epsSteps = [5, 8, 12, 20, 30, 50]
+  let result = points
+  for (let i = 0; i < epsSteps.length; i++) {
+    result = douglasPeucker(points, epsSteps[i])
+    if (result.length <= maxPts) break
+  }
+  if (result.length > maxPts) {
+    // Fallback terakhir: thinning indeks agar tidak melebihi batas BLE.
+    const step = Math.ceil(result.length / maxPts)
+    const thinned = []
+    for (let i = 0; i < result.length; i += step) thinned.push(result[i])
+    if (thinned[thinned.length - 1] !== result[result.length - 1]) {
+      thinned.push(result[result.length - 1])
+    }
+    result = thinned
+  }
+  return result
+}
 
-  const out = [points[0]]
-  for (let i = 1; i < points.length - 1; i++) {
-    if (haversine(out[out.length - 1], points[i]) >= minM) {
-      out.push(points[i])
+function douglasPeucker(pts, epsM) {
+  if (pts.length < 3) return pts
+  const lat0 = pts[0][0]
+  const kx = 111320 * Math.cos((lat0 * Math.PI) / 180)
+  const ky = 111320
+  const xy = pts.map((p) => [p[1] * kx, p[0] * ky])
+  const keep = new Uint8Array(pts.length)
+  keep[0] = keep[pts.length - 1] = 1
+  const stack = [[0, pts.length - 1]]
+  while (stack.length) {
+    const seg = stack.pop()
+    const s = seg[0]
+    const e = seg[1]
+    const ax = xy[s][0]
+    const ay = xy[s][1]
+    const bx = xy[e][0]
+    const by = xy[e][1]
+    const dx = bx - ax
+    const dy = by - ay
+    const l2 = dx * dx + dy * dy
+    let maxD = 0
+    let idx = -1
+    for (let i = s + 1; i < e; i++) {
+      let t = l2 ? ((xy[i][0] - ax) * dx + (xy[i][1] - ay) * dy) / l2 : 0
+      if (t < 0) t = 0
+      else if (t > 1) t = 1
+      const d = Math.hypot(xy[i][0] - (ax + t * dx), xy[i][1] - (ay + t * dy))
+      if (d > maxD) {
+        maxD = d
+        idx = i
+      }
+    }
+    if (maxD > epsM && idx > 0) {
+      keep[idx] = 1
+      stack.push([s, idx], [idx, e])
     }
   }
-  out.push(points[points.length - 1])
-
-  if (out.length <= maxPts) return out
-
-  const step = Math.ceil(out.length / maxPts)
-  const thinned = []
-  for (let i = 0; i < out.length; i += step) thinned.push(out[i])
-  if (thinned[thinned.length - 1] !== out[out.length - 1]) {
-    thinned.push(out[out.length - 1])
-  }
-  return thinned
+  return pts.filter((_, i) => keep[i])
 }
 
 function bodyToBytes(body) {
@@ -265,7 +318,18 @@ async function fetchTile(z, x, y) {
   return bytes
 }
 
+// Bounding-box rute per-build disimpan di _routeBB agar cek cepat sebelum
+// scan semua segmen (O(N) per titik fitur).
 function distToPolyline(lat, lon, pts) {
+  const bb = distToPolyline._bb
+  if (bb) {
+    const pad = 0.01
+    const lat0 = (bb[0] + bb[2]) / 2
+    const lonPad = pad / Math.max(0.2, Math.cos((lat0 * Math.PI) / 180))
+    if (lat < bb[0] - pad || lat > bb[2] + pad || lon < bb[1] - lonPad || lon > bb[3] + lonPad) {
+      return Infinity
+    }
+  }
   let best = Infinity
   for (let i = 1; i < pts.length; i++) {
     const a = pts[i - 1]
@@ -376,6 +440,7 @@ function mapKeyFor(pts) {
 
 async function buildMapData(pts, key) {
   const bb = routeBox(pts, MAP_CORRIDOR_M)
+  distToPolyline._bb = bb
   let z = chooseMapZoom(bb)
   let tiles = tileList(bb, z)
   while (tiles.length > MAP_MAX_TILES && z > 10) {
@@ -555,14 +620,18 @@ async function handleMapRequest(ctx, msg) {
 
   try {
     const data = await buildMapData(pts, key)
-    const json = JSON.stringify(data)
     mapCache[key] = { data, ts: Date.now() }
     const keys = Object.keys(mapCache)
     if (keys.length > 6) {
       keys.sort((a, b) => mapCache[a].ts - mapCache[b].ts)
       for (let i = 0; i < keys.length - 6; i++) delete mapCache[keys[i]]
     }
-    dbg('map ok ' + data.n + 'f ' + json.length + 'B')
+    // Ukuran log dari jumlah koordinat, tanpa stringify ekstra (framework
+    // sendiri yang men-serialize untuk dikirim lewat BLE).
+    let coordCount = 0
+    for (let i = 0; i < data.l.length; i++) coordCount++
+    for (let i = 0; i < data.p.length; i++) coordCount++
+    dbg('map ok ' + data.n + 'f ' + coordCount + ' items')
     ctx.response({ data: { result: data } })
   } catch (e) {
     const msgText = e && e.message ? e.message : String(e)
@@ -776,7 +845,7 @@ function onConfigChanged() {
     changeTimer = null
     const rev = String(Date.now())
     settings.settingsStorage.setItem('configRevision', rev)
-    geocodeCache = { query: '', result: null, ts: 0 }
+    geocodeCache.clear()
     routeCache = { key: '', result: null, ts: 0 }
     dbg('config rev ' + rev)
 
@@ -829,29 +898,67 @@ async function computeRoute(originLat, originLon, dest) {
   const coords = route.geometry.coordinates.map((c) => [c[1], c[0]])
   const pts = simplify(coords, 15, 150)
 
+  // Jarak kumulatif polyline hasil penyederhanaan (sama dengan basis cum di jam)
+  const cumPoly = [0]
+  for (let i = 1; i < pts.length; i++) cumPoly.push(cumPoly[i - 1] + haversine(pts[i - 1], pts[i]))
+  const polyTotal = cumPoly[cumPoly.length - 1] || 1
+  const osrmTotal = route.distance || polyTotal
+
+  // Proyeksikan setiap maneuver OSRM ke polyline: cari titik coords terdekat,
+  // lalu petakan ke indeks pts (DP mempertahankan subset dari coords).
+  function projectToPoly(lat, lon) {
+    let ci = 0
+    let bestD = Infinity
+    for (let i = 0; i < coords.length; i++) {
+      const d = haversine([lat, lon], coords[i])
+      if (d < bestD) {
+        bestD = d
+        ci = i
+      }
+    }
+    const target = coords[ci]
+    let pi = 0
+    bestD = Infinity
+    for (let i = 0; i < pts.length; i++) {
+      const d = haversine(target, pts[i])
+      if (d < bestD) {
+        bestD = d
+        pi = i
+      }
+    }
+    return cumPoly[pi]
+  }
+
   const rawSteps = route.legs && route.legs[0] && route.legs[0].steps ? route.legs[0].steps : []
   const steps = []
-  let cum = 0
+  let cumOsrm = 0
   for (let i = 0; i < rawSteps.length; i++) {
     const s = rawSteps[i]
     const type = s.maneuver ? s.maneuver.type : 'turn'
     const mod = s.maneuver ? s.maneuver.modifier : ''
     if (type !== 'depart') {
+      const m = s.maneuver || {}
+      const mLat = typeof m.location === 'object' && m.location ? m.location[1] : null
+      const mLon = typeof m.location === 'object' && m.location ? m.location[0] : null
+      // Skala OSRM->polyline agar total tetap cocok dengan totalM jam.
+      const at = isFinite(mLat) && isFinite(mLon)
+        ? Math.round(projectToPoly(mLat, mLon) * (osrmTotal / polyTotal))
+        : Math.round(cumOsrm)
       steps.push({
-        at: Math.round(cum),
+        at,
         turn: mapTurn(type, mod),
         name: s.name || '',
         dist: Math.round(s.distance || 0)
       })
     }
-    cum += s.distance || 0
+    cumOsrm += s.distance || 0
   }
 
   const result = {
     dest: dest.name,
     pts,
     steps,
-    totalM: Math.round(route.distance || 0),
+    totalM: Math.round(osrmTotal),
     totalS: Math.round(route.duration || 0),
     configKey: configKey()
   }
