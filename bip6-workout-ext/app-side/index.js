@@ -8,10 +8,12 @@ const messageBuilder = new MessageBuilder()
 const NOMINATIM = 'https://nominatim.openstreetmap.org/search'
 const OSRM = 'https://routing.openstreetmap.de/routed-bike/route/v1/cycling'
 const TILE_BASE = 'https://tiles.openfreemap.org/planet/latest'
-const UA = 'BikeNavEXT/1.11.4 (personal Zepp OS project)'
+const UA = 'BikeNavEXT/1.12.0 (personal Zepp OS project)'
 const MAP_TTL = 10 * 60 * 1000
 const MAP_MAX_TILES = 12
 const MAP_CORRIDOR_M = 400
+const MAP_VIEW_RADIUS_M = 2000
+const MAP_REREQUEST_M = 800
 
 let geocodeCache = new Map()
 let lastNominatimAt = 0
@@ -379,6 +381,14 @@ function chooseMapZoom(bb) {
   return 14
 }
 
+// Zoom dari radius pandang rider, bukan span rute. z14 = detail penuh untuk area 2km.
+function zoomForView(radiusM) {
+  if (radiusM <= 1200) return 15
+  if (radiusM <= 2500) return 14
+  if (radiusM <= 5000) return 13
+  return 12
+}
+
 function lonToTile(lon, z) {
   return Math.floor(((lon + 180) / 360) * Math.pow(2, z))
 }
@@ -388,6 +398,34 @@ function latToTile(lat, z) {
   return Math.floor(
     ((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2) * Math.pow(2, z)
   )
+}
+
+function isFiniteLatLon(lat, lon) {
+  return isFinite(lat) && isFinite(lon) && lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180
+}
+
+// Ambil tile di sekitar posisi rider (view radius 2000 m), bukan bbox rute.
+// Ini menyelesaikan rute diagonal panjang yang sebelumnya drop ke z10 atau terpotong slice.
+function tileListAround(lat, lon, z, radiusM) {
+  const n = Math.pow(2, z)
+  const latD = radiusM / 111320
+  const lonD = radiusM / (111320 * Math.cos((lat * Math.PI) / 180))
+  const x0 = Math.max(0, Math.min(n - 1, lonToTile(lon - lonD, z)))
+  const x1 = Math.max(0, Math.min(n - 1, lonToTile(lon + lonD, z)))
+  const y0 = Math.max(0, Math.min(n - 1, latToTile(lat + latD, z)))
+  const y1 = Math.max(0, Math.min(n - 1, latToTile(lat - latD, z)))
+  const out = []
+  for (let x = x0; x <= x1; x++) {
+    for (let y = y0; y <= y1; y++) out.push([x, y])
+  }
+  // Urutkan berdasarkan jarak tile ke posisi rider agar tile terdekat keluar duluan.
+  const cx = (Math.pow(2, z) - 1) / 2
+  out.sort((a, b) => {
+    const da = (a[0] - (lonToTile(lon, z))) ** 2 + (a[1] - latToTile(lat, z)) ** 2
+    const db = (b[0] - (lonToTile(lon, z))) ** 2 + (b[1] - latToTile(lat, z)) ** 2
+    return da - db
+  })
+  return out
 }
 
 function tileList(bb, z) {
@@ -438,18 +476,35 @@ function mapKeyFor(pts) {
   ].join(',')
 }
 
-async function buildMapData(pts, key) {
-  const bb = routeBox(pts, MAP_CORRIDOR_M)
-  distToPolyline._bb = bb
-  let z = chooseMapZoom(bb)
-  let tiles = tileList(bb, z)
-  while (tiles.length > MAP_MAX_TILES && z > 10) {
-    z -= 1
-    tiles = tileList(bb, z)
+async function buildMapData(pts, key, anchorLat, anchorLon) {
+  // Anchor adalah posisi rider saat request. Kalau tidak ada, pakai titik tengah rute.
+  const anchor = isFiniteLatLon(anchorLat, anchorLon)
+    ? [anchorLat, anchorLon]
+    : pts[Math.floor(pts.length / 2)]
+  const z = zoomForView(MAP_VIEW_RADIUS_M)
+  // Bounding-box clip: lingkaran pandangan rider + sedikit toleransi.
+  const bb = routeBox([anchor], MAP_VIEW_RADIUS_M * 1.15)
+  // Bounding-box koridor rute untuk near-check fitur.
+  const routeBB = routeBox(pts, MAP_CORRIDOR_M)
+  distToPolyline._bb = routeBB
+  const latStep = 360 / Math.pow(2, z)
+  const tilesAll = tileListAround(anchor[0], anchor[1], z, MAP_VIEW_RADIUS_M)
+  const tiles = []
+  const n = Math.pow(2, z)
+  for (let i = 0; i < tilesAll.length; i++) {
+    const tx = tilesAll[i][0]
+    const ty = tilesAll[i][1]
+    const lonC = ((tx + 0.5) / n) * 360 - 180
+    const latC = (Math.atan(Math.sinh(Math.PI * (1 - (2 * (ty + 0.5)) / n))) * 180) / Math.PI
+    if (latC < bb[0] || latC > bb[2] || lonC < bb[1] || lonC > bb[3]) continue
+    // Tile terdekat ke rute: cek jarak pusat tile ke polyline (maks radius view + koridor).
+    if (distToPolyline(latC, lonC, pts) <= MAP_VIEW_RADIUS_M + MAP_CORRIDOR_M) {
+      tiles.push([tx, ty])
+    }
   }
-  if (tiles.length > MAP_MAX_TILES) tiles = tiles.slice(0, MAP_MAX_TILES)
+  const finalTiles = tiles.length ? tiles.slice(0, MAP_MAX_TILES) : tilesAll.slice(0, MAP_MAX_TILES)
 
-  dbg('map tiles ' + tiles.length + ' z' + z)
+  dbg('map tiles ' + finalTiles.length + ' z' + z)
 
   const minLine = z >= 14 ? 18 : z === 13 ? 28 : 45
   const minPoly = z >= 14 ? 28 : z === 13 ? 40 : 55
@@ -538,7 +593,7 @@ async function buildMapData(pts, key) {
           for (let k = 0; k < simp.length; k++) {
             arr.push(Math.round(simp[k][0] * 1e5), Math.round(simp[k][1] * 1e5))
           }
-          ;(isPoly ? polys : lines).push(arr)
+          ;(isPoly ? polys : lines).push(deltaEncode(arr))
         }
       }
     }
@@ -550,8 +605,8 @@ async function buildMapData(pts, key) {
   }
 
   let okTiles = 0
-  for (let i = 0; i < tiles.length; i += 3) {
-    const batch = tiles.slice(i, i + 3)
+  for (let i = 0; i < finalTiles.length; i += 3) {
+    const batch = finalTiles.slice(i, i + 3)
     const bufs = await Promise.all(
       batch.map((t) =>
         fetchTile(z, t[0], t[1]).catch((e) => {
@@ -590,9 +645,13 @@ async function buildMapData(pts, key) {
     dbg('map trim ' + lines.length)
   }
 
-  const data = { v: 1, z, key, l: [], p: [] }
+  // Delta-encoding: koordinat disimpan sebagai delta int dari titik sebelumnya.
+  // Titik pertama absolut (×1e5), sisanya delta. Ini memangkas ukuran BLE jauh
+  // karena delta antar titik berurutan biasanya kecil (puluhan/ratusan).
+  const data = { v: 2, z, key, l: [], p: [] }
   for (let i = 0; i < lines.length; i++) {
     const a = lines[i]
+    // a = [cls, n, lat0, lon0, dlat1, dlon1, ...]
     for (let k = 0; k < a.length; k++) data.l.push(a[k])
   }
   for (let i = 0; i < polys.length; i++) {
@@ -603,6 +662,26 @@ async function buildMapData(pts, key) {
   return data
 }
 
+// Helper: ubah simp array [lat,lon,...] absolut -> delta.
+function deltaEncode(arr) {
+  // arr = [cls, n, lat0, lon0, lat1, lon1, ...]
+  const out = [arr[0], arr[1]]
+  let prevLat = 0
+  let prevLon = 0
+  for (let i = 2; i < arr.length; i += 2) {
+    const lat = arr[i]
+    const lon = arr[i + 1]
+    if (i === 2) {
+      out.push(lat, lon)
+    } else {
+      out.push(lat - prevLat, lon - prevLon)
+    }
+    prevLat = lat
+    prevLon = lon
+  }
+  return out
+}
+
 async function handleMapRequest(ctx, msg) {
   const pts = msg.params && msg.params.pts
   if (!Array.isArray(pts) || pts.length < 2) {
@@ -611,6 +690,8 @@ async function handleMapRequest(ctx, msg) {
   }
 
   const key = (msg.params && msg.params.key) || mapKeyFor(pts)
+  const anchorLat = msg.params && Number(msg.params.lat)
+  const anchorLon = msg.params && Number(msg.params.lon)
   const cached = mapCache[key]
   if (cached && Date.now() - cached.ts < MAP_TTL) {
     dbg('map cache ' + cached.data.n + 'f')
@@ -619,7 +700,7 @@ async function handleMapRequest(ctx, msg) {
   }
 
   try {
-    const data = await buildMapData(pts, key)
+    const data = await buildMapData(pts, key, anchorLat, anchorLon)
     mapCache[key] = { data, ts: Date.now() }
     const keys = Object.keys(mapCache)
     if (keys.length > 6) {
@@ -631,7 +712,7 @@ async function handleMapRequest(ctx, msg) {
     let coordCount = 0
     for (let i = 0; i < data.l.length; i++) coordCount++
     for (let i = 0; i < data.p.length; i++) coordCount++
-    dbg('map ok ' + data.n + 'f ' + coordCount + ' items')
+    dbg('map ok ' + data.n + 'f ' + coordCount + ' items z' + data.z)
     ctx.response({ data: { result: data } })
   } catch (e) {
     const msgText = e && e.message ? e.message : String(e)
@@ -641,9 +722,19 @@ async function handleMapRequest(ctx, msg) {
 }
 
 
-function mapTurn(type, modifier) {
+function mapTurn(type, modifier, exit) {
   if (type === 'arrive') return 'A'
   if (type === 'depart') return 'D'
+  // OSRM roundabout: type='rotary' dengan maneuver.exit. Exit adalah indeks
+  // jalan keluar (1-based). Kita tidak punya info arah di jam, jadi tampilkan
+  // sebagai panah keluar roundabout (pakai kode baru) dan bukan kiri/kanan biasa.
+  if (type === 'rotary' || type === 'roundabout') {
+    if (exit === 1) return 'RB1'
+    if (exit === 2) return 'RB2'
+    if (exit === 3) return 'RB3'
+    if (exit === 4) return 'RB4'
+    return 'RB'
+  }
   const mod = modifier || ''
   if (mod.indexOf('uturn') >= 0) return 'U'
   if (mod.indexOf('sharp left') >= 0) return 'SHL'
@@ -936,6 +1027,7 @@ async function computeRoute(originLat, originLon, dest) {
     const s = rawSteps[i]
     const type = s.maneuver ? s.maneuver.type : 'turn'
     const mod = s.maneuver ? s.maneuver.modifier : ''
+    const exit = s.maneuver && typeof s.maneuver.exit === 'number' ? s.maneuver.exit : null
     if (type !== 'depart') {
       const m = s.maneuver || {}
       const mLat = typeof m.location === 'object' && m.location ? m.location[1] : null
@@ -946,7 +1038,7 @@ async function computeRoute(originLat, originLon, dest) {
         : Math.round(cumOsrm)
       steps.push({
         at,
-        turn: mapTurn(type, mod),
+        turn: mapTurn(type, mod, exit),
         name: s.name || '',
         dist: Math.round(s.distance || 0)
       })

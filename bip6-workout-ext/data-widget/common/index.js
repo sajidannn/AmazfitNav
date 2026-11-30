@@ -85,6 +85,8 @@ let mapLines = []
 let mapPolys = []
 let mapLineClasses = { 1: [], 2: [], 3: [] }
 let mapFeatureCount = 0
+let mapAnchorLat = null
+let mapAnchorLon = null
 
 const TERMINAL = {
   done: 1,
@@ -546,6 +548,32 @@ function drawTurn(code, cx, cy) {
     return
   }
 
+  if (code === 'RB' || code === 'RB1' || code === 'RB2' || code === 'RB3' || code === 'RB4') {
+    // Glyph roundabout: lingkaran + panah keluar. Nomor exit ditampilkan di label jalan, bukan di glyph.
+    canvas.setPaint({ color: 0xffffff, line_width: px(5) })
+    const r = px(18)
+    // Lingkaran parsial: gambar sebagai garis-garis kecil membentuk lingkaran terbuka di atas.
+    const steps = 24
+    const gapStart = -0.4 // radians, gap di atas
+    const gapEnd = 0.4
+    for (let i = 0; i < steps; i++) {
+      const a = (i / steps) * Math.PI * 2 - Math.PI / 2
+      const na = ((i + 1) / steps) * Math.PI * 2 - Math.PI / 2
+      if (a > gapStart && a < gapEnd + Math.PI * 2) continue
+      canvas.drawLine({
+        x1: cx + r * Math.cos(a),
+        y1: cy + r * Math.sin(a),
+        x2: cx + r * Math.cos(na),
+        y2: cy + r * Math.sin(na)
+      })
+    }
+    // Panah keluar ke atas.
+    canvas.drawLine({ x1: cx, y1: cy + r, x2: cx, y2: cy - r - px(10) })
+    canvas.drawLine({ x1: cx, y1: cy - r - px(10), x2: cx - px(10), y2: cy - r })
+    canvas.drawLine({ x1: cx, y1: cy - r - px(10), x2: cx + px(10), y2: cy - r })
+    return
+  }
+
   canvas.drawLine({ x1: cx, y1: cy + s, x2: cx, y2: cy - s })
   canvas.drawLine({ x1: cx, y1: cy - s, x2: cx - px(16), y2: cy - s + px(16) })
   canvas.drawLine({ x1: cx, y1: cy - s, x2: cx + px(16), y2: cy - s + px(16) })
@@ -839,15 +867,23 @@ function parseMapFlat(arr, isPoly) {
     let minLon = 180
     let maxLat = -90
     let maxLon = -180
+    // Delta-decoding: titik pertama absolut, sisanya delta dari titik sebelumnya.
+    let curLat = 0
+    let curLon = 0
     for (let k = 0; k < n; k++) {
-      const lat = arr[i] / 100000
-      const lon = arr[i + 1] / 100000
+      if (k === 0) {
+        curLat = arr[i] / 100000
+        curLon = arr[i + 1] / 100000
+      } else {
+        curLat += arr[i] / 100000
+        curLon += arr[i + 1] / 100000
+      }
       i += 2
-      p.push([lat, lon])
-      if (lat < minLat) minLat = lat
-      if (lat > maxLat) maxLat = lat
-      if (lon < minLon) minLon = lon
-      if (lon > maxLon) maxLon = lon
+      p.push([curLat, curLon])
+      if (curLat < minLat) minLat = curLat
+      if (curLat > maxLat) maxLat = curLat
+      if (curLon < minLon) minLon = curLon
+      if (curLon > maxLon) maxLon = curLon
     }
     if (isPoly) {
       const w = haversine(minLat, minLon, minLat, maxLon)
@@ -869,6 +905,8 @@ function clearMap() {
   mapPolys = []
   mapLineClasses = { 1: [], 2: [], 3: [] }
   mapFeatureCount = 0
+  mapAnchorLat = null
+  mapAnchorLon = null
 }
 
 function prepareMap(data) {
@@ -908,8 +946,16 @@ function requestMap(r) {
     }
   }, 40000)
 
+  // Kirim posisi rider saat ini sebagai anchor agar tile dipusatkan di sekitar rider,
+  // bukan bbox seluruh rute.
+  const params = { key, pts: r.pts }
+  if (userLat !== null && userLon !== null) {
+    params.lat = userLat
+    params.lon = userLon
+  }
+
   messageBuilder
-    .request({ method: 'GET_MAP', params: { key, pts: r.pts } }, { timeout: 35000 })
+    .request({ method: 'GET_MAP', params }, { timeout: 35000 })
     .then((res) => {
       if (token !== mapToken) return
       mapPending = false
@@ -934,6 +980,10 @@ function requestMap(r) {
       }
       prepareMap(data)
       mapKey = data.key || key
+      if (userLat !== null && userLon !== null) {
+        mapAnchorLat = userLat
+        mapAnchorLon = userLon
+      }
       dbg('map ' + mapFeatureCount + 'f')
       setStatus('Peta siap', 2000)
       redraw()
@@ -1055,9 +1105,21 @@ function nearestSegment(lat, lon) {
   const n = route.pts.length
   let best = { index: 0, t: 0, dist: Infinity, along: 0 }
 
+  // Window berbasis meter, bukan indeks: 120 m di belakang / 300 m di depan
+  // dari progres terakhir. Ini aman untuk rute bolak-balik dan jalan paralel.
+  const lastAlong = best.along || 0
+  const behind = 120
+  const ahead = 300
+
   function consider(i) {
     const a = route.pts[i]
     const b = route.pts[i + 1]
+    const candAlong = route.cum[i]
+    // Skip segmen yang benar-benar di luar window untuk menghemat CPU,
+    // kecuali saat global match.
+    if (!needGlobalMatch && (candAlong < lastAlong - behind - 50 || candAlong > lastAlong + ahead + 50)) {
+      return
+    }
     const r = projectOnSegment(lat, lon, a, b)
     if (r.dist < best.dist) {
       const segLen = route.cum[i + 1] - route.cum[i]
@@ -1070,23 +1132,50 @@ function nearestSegment(lat, lon) {
     }
   }
 
-  // Cari di sekitar posisi terakhir supaya progress tidak loncat ke segmen lain
-  // yang kebetulan berdekatan (jalan paralel / rute bolak-balik).
   if (needGlobalMatch) {
     for (let i = 0; i < n - 1; i++) consider(i)
     needGlobalMatch = false
   } else {
-    const start = Math.max(0, lastSegIndex - 8)
-    const end = Math.min(n - 2, lastSegIndex + 40)
-    for (let i = start; i <= end; i++) consider(i)
-
+    // Fokus di sekitar lastSegIndex tapi juga hormati window meter.
+    for (let i = 0; i < n - 1; i++) consider(i)
     if (best.dist > 80) {
-      best = { index: 0, t: 0, dist: Infinity, along: 0 }
-      for (let i = 0; i < n - 1; i++) consider(i)
+      // Ada kemungkinan rider jauh dari rute (off-route) atau window terlalu sempit.
+      // Global fallback tapi dengan progres monoton: hanya maju, tidak mundur jauh.
+      const fallback = { index: 0, t: 0, dist: Infinity, along: 0 }
+      for (let i = 0; i < n - 1; i++) {
+        const a = route.pts[i]
+        const b = route.pts[i + 1]
+        const r = projectOnSegment(lat, lon, a, b)
+        if (r.dist < fallback.dist) {
+          const segLen = route.cum[i + 1] - route.cum[i]
+          fallback.index = i
+          fallback.t = r.t
+          fallback.dist = r.dist
+          fallback.along = route.cum[i] + r.t * segLen
+        }
+      }
+      // Monoton: kalau fallback jauh lebih kecil dari progres sekarang, tahan di progres lama.
+      // Kecuali kalau rute benar-benar membalik (rider kembali ke awal), yang terdeteksi
+      // sebagai dist jauh di belakang — dalam hal itu izinkan mundur.
+      const aloneDiff = fallback.along - lastAlong
+      if (aloneDiff < -150 && fallback.dist <= 30) {
+        best = fallback
+      } else if (aloneDiff >= -15 || fallback.dist < best.dist - 10) {
+        best = fallback
+      }
     }
   }
 
+  // Progres monoton: tidak mundur lebih dari 10 m antar update (kecuali reroute global).
+  if (!needGlobalMatch && best.along < lastAlong - 25) {
+    // Tahan progres lama, tapi update segmen terdekat untuk menggambar.
+    // Ini cegah panah "Sekarang" berkedip mundur karena jitter GPS.
+    best.along = Math.max(best.along, lastAlong - 25)
+  }
+
   lastSegIndex = best.index
+  // Simpan progres terakhir untuk window berikutnya.
+  best.alongLast = best.along
   return best
 }
 
@@ -1098,12 +1187,22 @@ function chooseRadius(distToTurn) {
 }
 
 function updateNext() {
-  if (!route || userLat === null) return
+  if (!route || userLat === null || userLon === null) return
 
   const near = nearestSegment(userLat, userLon)
   currentBearing = bearingAt(near.index)
   const progress = near.along
   const remaining = Math.max(0, (route.distM || route.totalM || 0) - progress)
+
+  // Tile incremental: kalau rider sudah >800 m dari anchor terakhir, muat peta baru.
+  if (mapData && !mapPending && mapAnchorLat !== null && mapAnchorLon !== null) {
+    const distFromAnchor = haversine(mapAnchorLat, mapAnchorLon, userLat, userLon)
+    if (distFromAnchor > 800) {
+      dbg('map recenter ' + Math.round(distFromAnchor) + 'm')
+      mapKey = '' // paksa request peta baru dengan anchor sekarang
+      requestMap(route)
+    }
+  }
 
   checkOffRoute(near)
   updateHeadingUi()
