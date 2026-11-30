@@ -20,7 +20,10 @@
       --blue: #60a5fa;
       --green: #22c55e;
       --red: #ef4444;
-      --sheet-h: 110px;
+      --clear-bg: #64748b;
+      --chip-bg: #1e293b;
+      --chip-line: #334155;
+      --sheet-h: 120px;
     }
     * { box-sizing: border-box; }
     html, body { margin: 0; height: 100%; overflow: hidden; background: var(--ink); }
@@ -54,12 +57,13 @@
       border-radius: 999px;
       background: var(--ink);
       color: #fff;
-      font-size: 11px;
+      font-size: 12px;
       font-weight: 700;
       letter-spacing: .02em;
       white-space: nowrap;
     }
     #pin svg { display: block; }
+    .overview-pin { background: none; border: 0; }
 
     /* Search */
     #searchWrap {
@@ -72,13 +76,19 @@
       z-index: 1300;
     }
     #searchForm { display: flex; gap: 8px; }
-    #searchInput {
+    #searchField {
+      position: relative;
       flex: 1;
       min-width: 0;
-      height: 46px;
+      display: flex;
+    }
+    #searchInput {
+      width: 100%;
+      min-width: 0;
+      height: 48px;
       border: 0;
       border-radius: 12px;
-      padding: 0 14px;
+      padding: 0 48px 0 14px;
       font-size: 16px;
       color: #0f172a;
       background: #fff;
@@ -86,15 +96,40 @@
       box-shadow: 0 6px 20px rgba(15, 23, 42, .2);
     }
     #searchInput::placeholder { color: #94a3b8; }
+    #searchClear {
+      position: absolute;
+      top: 2px;
+      right: 2px;
+      width: 44px;
+      height: 44px;
+      border: 0;
+      padding: 0;
+      background: none;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    #searchClear span {
+      width: 22px;
+      height: 22px;
+      border-radius: 11px;
+      background: var(--clear-bg);
+      color: #fff;
+      font-size: 14px;
+      font-weight: 800;
+      line-height: 22px;
+      text-align: center;
+    }
     #searchBtn {
-      height: 46px;
+      height: 48px;
       min-width: 66px;
       border: 0;
       border-radius: 12px;
       padding: 0 14px;
       background: var(--gold);
       color: var(--gold-ink);
-      font-size: 13px;
+      font-size: 14px;
       font-weight: 800;
       box-shadow: 0 6px 20px rgba(15, 23, 42, .2);
       cursor: pointer;
@@ -112,6 +147,7 @@
     .result {
       display: block;
       width: 100%;
+      min-height: 44px;
       border: 0;
       border-bottom: 1px solid #e5e7eb;
       padding: 11px 13px;
@@ -122,8 +158,8 @@
     }
     .result:last-child { border-bottom: 0; }
     .result:active { background: #f1f5f9; }
-    .result-name { display: block; font-size: 13px; font-weight: 700; }
-    .result-sub { display: block; margin-top: 2px; font-size: 11px; line-height: 1.35; color: #64748b; }
+    .result-name { display: block; font-size: 14px; font-weight: 700; }
+    .result-sub { display: block; margin-top: 2px; font-size: 12px; line-height: 1.35; color: #64748b; }
     .result-state { padding: 13px; font-size: 12px; color: #64748b; }
 
     /* Floating buttons */
@@ -143,12 +179,12 @@
       align-items: center;
       justify-content: center;
     }
-    #locateBtn { bottom: calc(var(--sheet-h) + 18px); }
+    #locateBtn { bottom: calc(var(--sheet-h) + 18px); width: 48px; height: 48px; }
     #zoomBtns { position: fixed; right: 14px; bottom: calc(var(--sheet-h) + 76px); z-index: 1000; display: flex; flex-direction: column; gap: 8px; }
-    .zoom-btn { position: static; width: 40px; height: 40px; font-size: 22px; font-weight: 600; }
+    .zoom-btn { position: static; width: 44px; height: 44px; font-size: 22px; font-weight: 600; }
     #locateBtn:active, .zoom-btn:active { transform: scale(.95); }
 
-    /* Bottom sheet — ringkas by default, bisa dibuka lewat handle */
+    /* Bottom sheet — tinggi mengikuti isi, detail bisa dibuka lewat handle */
     #sheet {
       position: fixed;
       left: 0;
@@ -162,11 +198,10 @@
       border-radius: 18px 18px 0 0;
       background: var(--panel);
       box-shadow: 0 -10px 30px rgba(15, 23, 42, .4);
-      max-height: 150px;
+      max-height: 46vh;
       overflow-y: auto;
       transition: max-height .22s ease;
     }
-    #sheet.expanded { max-height: 46vh; }
     #handleBtn {
       display: flex;
       align-items: center;
@@ -174,6 +209,7 @@
       width: 100%;
       margin: 0 0 7px;
       padding: 3px 0 5px;
+      min-height: 24px;
       border: 0;
       background: none;
       color: var(--muted);
@@ -187,31 +223,27 @@
       background: #475569;
     }
 
+    #sheet[data-mode="copied"] .pick-only { display: none; }
+    #sheet[data-mode="pick"] .copied-only { display: none; }
+
     .plan {
       margin-bottom: 5px;
-      font-size: 10px;
+      font-size: 12px;
       font-weight: 800;
       color: var(--gold);
       letter-spacing: .04em;
       text-transform: uppercase;
     }
-    .sheet-top {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-    }
-    .sheet-left { min-width: 0; flex: 1; }
     .eyebrow {
-      font-size: 9px;
+      font-size: 12px;
       font-weight: 800;
       color: var(--muted);
       letter-spacing: .12em;
       text-transform: uppercase;
     }
-    #destCoords {
-      margin-top: 1px;
-      font-size: 14px;
+    #placeName {
+      margin-top: 2px;
+      font-size: 16px;
       font-weight: 800;
       letter-spacing: -.01em;
       color: #fff;
@@ -219,73 +251,121 @@
       overflow: hidden;
       text-overflow: ellipsis;
     }
-    #placeName { margin-top: 1px; font-size: 10px; color: #cbd5e1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    #routeInfo {
-      margin-top: 4px;
-      font-size: 11px;
-      line-height: 1.35;
+    #destCoords {
+      margin-top: 1px;
+      font-size: 12px;
+      font-weight: 500;
       color: var(--muted);
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
     }
-    #routeInfo.strong { color: #e2e8f0; font-weight: 700; }
-    #startPill {
-      flex-shrink: 0;
-      max-width: 120px;
-      padding: 4px 8px;
-      border: 1px solid #334155;
+    #chipRow {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 8px;
+    }
+    .chip {
+      padding: 6px 12px;
+      border: 1px solid var(--chip-line);
       border-radius: 999px;
-      background: #1e293b;
-      color: var(--muted);
-      font-size: 9px;
+      background: var(--chip-bg);
+      color: #e2e8f0;
+      font-size: 12px;
       font-weight: 700;
-      text-align: right;
       white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
     }
-    #startPill.ok { border-color: #166534; background: #052e16; color: #86efac; }
-    .sheet-actions { display: flex; gap: 8px; margin-top: 8px; }
-    #copyPrimary {
+    .chip.ok { border-color: #166534; background: #052e16; color: #86efac; }
+    .chip.muted { color: var(--muted); }
+    #routeFail {
+      margin-top: 8px;
+      font-size: 12px;
+      line-height: 1.4;
+      color: var(--muted);
+    }
+    .sheet-actions { display: flex; gap: 8px; margin-top: 10px; }
+    #copyPrimary, #copyAgain {
       flex: 1;
-      height: 40px;
+      height: 48px;
       border: 0;
-      border-radius: 10px;
+      border-radius: 12px;
       background: var(--gold);
       color: var(--gold-ink);
-      font-size: 13px;
+      font-size: 15px;
       font-weight: 800;
       cursor: pointer;
     }
-    #viewRoute {
-      width: 90px;
-      height: 40px;
-      border: 1px solid #334155;
-      border-radius: 10px;
-      background: #1e293b;
+    #copyPrimary:disabled { background: #334155; color: #94a3b8; cursor: default; }
+    #copyPrimary.success, #copyAgain.success { background: var(--green); color: #052e16; }
+    #viewRoute, #changeDest {
+      width: 48px;
+      height: 48px;
+      flex-shrink: 0;
+      border: 1px solid var(--chip-line);
+      border-radius: 12px;
+      background: var(--chip-bg);
       color: #e2e8f0;
-      font-size: 11px;
+      font-size: 20px;
       font-weight: 700;
       cursor: pointer;
     }
-    #copyPrimary:disabled { background: #334155; color: #94a3b8; cursor: default; }
-    #copyPrimary.success { background: var(--green); color: #052e16; }
-    #sheetDetails { margin-top: 9px; }
-    .subactions { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+    #changeDest {
+      width: auto;
+      flex: 1;
+      padding: 0 14px;
+      font-size: 14px;
+    }
+    #sheetDetails { margin-top: 10px; }
+    .toggle {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-height: 44px;
+      cursor: pointer;
+    }
+    .toggle input {
+      width: 22px;
+      height: 22px;
+      margin: 0;
+      accent-color: var(--gold);
+      flex-shrink: 0;
+    }
+    .toggle-text { font-size: 13px; font-weight: 700; color: var(--text); }
+    .toggle.disabled { opacity: .55; cursor: default; }
+    .toggle-hint { margin-top: 2px; font-size: 12px; line-height: 1.45; color: var(--muted); }
+    .subactions { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin-top: 8px; }
     .linkbtn {
       border: 0;
       padding: 0;
       background: none;
       color: var(--blue);
-      font-size: 12px;
+      font-size: 13px;
       font-weight: 700;
       text-decoration: none;
       cursor: pointer;
     }
     .linkbtn:disabled { color: var(--faint); cursor: default; }
-    .hint { margin-top: 10px; font-size: 10px; line-height: 1.45; color: var(--faint); }
-    .attrib { margin-top: 6px; font-size: 9px; color: #475569; }
+    #geoStatus { font-size: 12px; line-height: 1.4; color: var(--muted); }
+    .attrib { margin-top: 8px; font-size: 11px; color: #64748b; }
+
+    /* Copied panel */
+    .copied-title { font-size: 16px; font-weight: 800; color: #4ade80; margin-bottom: 10px; }
+    .steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+    .steps li { display: flex; align-items: center; gap: 10px; font-size: 14px; line-height: 1.35; color: var(--text); }
+    .step-n {
+      width: 22px;
+      height: 22px;
+      flex-shrink: 0;
+      border-radius: 11px;
+      background: var(--chip-bg);
+      border: 1px solid var(--chip-line);
+      color: var(--gold);
+      font-size: 12px;
+      font-weight: 800;
+      line-height: 20px;
+      text-align: center;
+    }
 
     #toast {
       position: fixed;
@@ -325,8 +405,13 @@
 
   <div id="searchWrap">
     <form id="searchForm">
-      <input id="searchInput" type="search" autocomplete="off" spellcheck="false"
-             placeholder="Cari tempat atau alamat..." aria-label="Cari tempat atau alamat" />
+      <div id="searchField">
+        <input id="searchInput" type="search" autocomplete="off" spellcheck="false"
+               placeholder="Cari tempat atau alamat" aria-label="Cari tempat atau alamat" />
+        <button id="searchClear" class="hidden" type="button" aria-label="Kosongkan pencarian" title="Kosongkan pencarian">
+          <span>×</span>
+        </button>
+      </div>
       <button id="searchBtn" type="submit">Cari</button>
     </form>
     <div id="results" class="hidden"></div>
@@ -345,36 +430,51 @@
     <button class="zoom-btn" id="zoomOut" type="button" aria-label="Perkecil peta">−</button>
   </div>
 
-  <div id="sheet">
+  <div id="sheet" data-mode="pick">
     <button id="handleBtn" type="button" aria-label="Buka detail rute" aria-expanded="false" aria-controls="sheetDetails">
       <span class="handle-bar"></span>
     </button>
     <div id="planTitle" class="plan hidden"></div>
-    <div class="sheet-top">
-      <div class="sheet-left">
-        <div class="eyebrow">Tujuan</div>
-        <div id="destCoords">-</div>
-        <div id="placeName" class="hidden"></div>
-        <div id="routeInfo">Geser peta atau cari tempat untuk memilih tujuan.</div>
+
+    <div class="pick-only">
+      <div class="eyebrow">Tujuan</div>
+      <div id="placeName">Titik di peta</div>
+      <div id="destCoords">-</div>
+      <div id="chipRow"></div>
+      <div id="routeFail" class="hidden"></div>
+
+      <div class="sheet-actions">
+        <button id="copyPrimary" type="button" disabled>Pilih tujuan dulu</button>
+        <button id="viewRoute" type="button" aria-label="Lihat rute" title="Lihat rute">⤢</button>
       </div>
-      <div id="startPill">Awal: GPS jam</div>
+
+      <div id="sheetDetails" class="hidden">
+        <label id="startToggleWrap" class="toggle">
+          <input id="startToggle" type="checkbox" checked />
+          <span class="toggle-text">Sertakan lokasi HP sebagai titik awal</span>
+        </label>
+        <div class="toggle-hint">Hanya untuk perkiraan jarak di Settings. Jam memakai GPS-nya sendiri saat bersepeda.</div>
+        <div class="subactions">
+          <a id="gmaps" class="linkbtn" href="https://www.google.com/maps" target="_blank" rel="noopener">Buka Gmaps</a>
+          <span id="geoStatus" class="hidden"></span>
+        </div>
+      </div>
+
+      <div class="attrib">© OpenStreetMap · OSRM</div>
     </div>
 
-    <div class="sheet-actions">
-      <button id="copyPrimary" type="button" disabled>Pilih tujuan dulu</button>
-      <button id="viewRoute" type="button">Lihat rute</button>
-    </div>
-
-    <div id="sheetDetails" class="hidden">
-      <div class="subactions">
-        <button id="copyDestOnly" class="linkbtn hidden" type="button">Salin tujuan saja</button>
-        <a id="gmaps" class="linkbtn" href="https://www.google.com/maps" target="_blank" rel="noopener">Buka Gmaps</a>
+    <div class="copied-only">
+      <div class="copied-title">✓ Tersalin</div>
+      <ol class="steps">
+        <li><span class="step-n">1</span><span>Buka Zepp › BikeNav EXT</span></li>
+        <li><span class="step-n">2</span><span>Ketuk kolom Tujuan, tempel, OK</span></li>
+        <li><span class="step-n">3</span><span>Tekan Simpan rute</span></li>
+      </ol>
+      <div class="sheet-actions">
+        <button id="copyAgain" type="button">Salin lagi</button>
+        <button id="changeDest" type="button">Ubah tujuan</button>
       </div>
-
-      <div class="hint">
-        Aktifkan lokasi agar titik awal ikut tersalin. Setelah menyalin, buka Zepp → BikeNav EXT → tempel di kolom Tujuan, lalu Simpan rute.
-      </div>
-      <div class="attrib">© OpenStreetMap contributors · routing OSRM</div>
+      <div class="attrib">© OpenStreetMap · OSRM</div>
     </div>
   </div>
 
@@ -387,24 +487,33 @@
 
       var OSRM = 'https://routing.openstreetmap.de/routed-bike/route/v1/cycling'
       var NOMINATIM = 'https://nominatim.openstreetmap.org/search'
+      var NOMINATIM_REVERSE = 'https://nominatim.openstreetmap.org/reverse'
       var DEFAULT_CENTER = [-6.2, 106.816]
       var params = new URLSearchParams(location.search)
+      var PAYLOAD_V = Number(params.get('v')) || 4
+
       var sheet = document.getElementById('sheet')
       var resultsEl = document.getElementById('results')
       var searchInput = document.getElementById('searchInput')
       var searchBtn = document.getElementById('searchBtn')
+      var searchClear = document.getElementById('searchClear')
       var destCoordsEl = document.getElementById('destCoords')
       var placeNameEl = document.getElementById('placeName')
-      var startPill = document.getElementById('startPill')
-      var routeInfo = document.getElementById('routeInfo')
+      var chipRow = document.getElementById('chipRow')
+      var routeFail = document.getElementById('routeFail')
       var copyPrimary = document.getElementById('copyPrimary')
-      var copyDestOnly = document.getElementById('copyDestOnly')
+      var copyAgain = document.getElementById('copyAgain')
+      var changeDest = document.getElementById('changeDest')
       var viewRoute = document.getElementById('viewRoute')
       var handleBtn = document.getElementById('handleBtn')
       var sheetDetails = document.getElementById('sheetDetails')
       var gmaps = document.getElementById('gmaps')
       var planTitle = document.getElementById('planTitle')
       var toastEl = document.getElementById('toast')
+      var pinEl = document.getElementById('pin')
+      var startToggle = document.getElementById('startToggle')
+      var startToggleWrap = document.getElementById('startToggleWrap')
+      var geoStatus = document.getElementById('geoStatus')
 
       var map = L.map('map', {
         zoomControl: false,
@@ -413,7 +522,7 @@
         maxZoom: 19
       })
 
-      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
         maxZoom: 19
       }).addTo(map)
 
@@ -423,15 +532,48 @@
       var dest = null
       var destName = ''
       var destChosen = false
+      var nameFromSearch = false
       var userMoved = false
+      var includeStart = true
       var routeLayer = null
       var routeToken = 0
       var routeTimer = null
+      var routeState = 'idle'
+      var routeDist = null
+      var routeDur = null
+      var routeMsg = ''
+      var routeBounds = null
       var searchBusy = false
       var toastTimer = null
       var copyTimer = null
-      var routeBounds = null
       var collapsed = true
+      var overview = false
+      var overviewMarker = null
+      var savedView = null
+
+      var revCache = {}
+      var revTimer = null
+      var revAbort = null
+      var lastRevAt = 0
+
+      var destIcon = L.divIcon({
+        className: 'overview-pin',
+        html:
+          '<svg width="38" height="48" viewBox="0 0 38 48" aria-hidden="true">' +
+          '<path d="M19 45C19 45 35 28 35 17A16 16 0 1 0 3 17C3 28 19 45 19 45Z" fill="#ef4444" stroke="#ffffff" stroke-width="3"/>' +
+          '<circle cx="19" cy="17" r="5.5" fill="#ffffff"/>' +
+          '</svg>',
+        iconSize: [38, 48],
+        iconAnchor: [19, 48]
+      })
+
+      function cleanName(value) {
+        return String(value || '')
+          .replace(/[|\r\n]+/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim()
+          .slice(0, 80)
+      }
 
       function setCollapsed(next) {
         collapsed = next
@@ -444,6 +586,11 @@
         )
         setTimeout(syncSheetHeight, 0)
         setTimeout(syncSheetHeight, 260)
+      }
+
+      function setMode(mode) {
+        sheet.setAttribute('data-mode', mode)
+        setTimeout(syncSheetHeight, 0)
       }
 
       function parseCoord(value) {
@@ -477,6 +624,16 @@
         return a.distanceTo(b)
       }
 
+      function canUseStart() {
+        return !!(
+          destChosen &&
+          includeStart &&
+          start &&
+          dest &&
+          dest.distanceTo(start) >= 30
+        )
+      }
+
       function showToast(text) {
         toastEl.textContent = text
         toastEl.classList.remove('hidden')
@@ -487,7 +644,7 @@
       }
 
       function syncSheetHeight() {
-        var h = sheet.offsetHeight || 150
+        var h = sheet.offsetHeight || 120
         document.documentElement.style.setProperty('--sheet-h', h + 'px')
       }
 
@@ -513,14 +670,22 @@
         updateAll()
       }
 
+      function setGeoStatus(text) {
+        geoStatus.textContent = text || ''
+        geoStatus.classList.toggle('hidden', !text)
+        setTimeout(syncSheetHeight, 0)
+      }
+
       function tryLocate(moveView, silent) {
         if (!navigator.geolocation) {
+          setGeoStatus('Perangkat ini tidak mendukung lokasi.')
           if (!silent) showToast('Perangkat ini tidak mendukung lokasi.')
           return
         }
         navigator.geolocation.getCurrentPosition(
           function (pos) {
             var shouldMove = moveView && !destChosen && !userMoved
+            setGeoStatus('')
             setStart(
               L.latLng(pos.coords.latitude, pos.coords.longitude),
               'lokasi saya',
@@ -529,60 +694,89 @@
             if (!silent) showToast('Titik awal: lokasi saat ini.')
           },
           function () {
+            setGeoStatus('Izin lokasi ditolak. Rute tetap bisa disimpan.')
             if (!silent) showToast('Gagal mengambil lokasi. Cek izin lokasi.')
+            updateAll()
           },
           { enableHighAccuracy: true, timeout: 12000, maximumAge: 30000 }
         )
       }
 
       function updateCoordinatesOnly() {
-        var c = map.getCenter()
+        var c = overview && dest ? dest : map.getCenter()
         destCoordsEl.textContent = fmt(c)
       }
 
-      function updateStartPill() {
-        if (start) {
-          startPill.textContent = 'Awal: ' + startName
-          startPill.classList.add('ok')
+      function updatePlaceName() {
+        placeNameEl.textContent = destName || 'Titik di peta'
+      }
+
+      function addChip(text, tone) {
+        var el = document.createElement('span')
+        el.className = 'chip' + (tone ? ' ' + tone : '')
+        el.textContent = text
+        chipRow.appendChild(el)
+      }
+
+      function updateChips() {
+        chipRow.innerHTML = ''
+        if (!destChosen || !dest) return
+
+        if (routeState === 'ok') {
+          addChip(km(routeDist))
+          var dur = minutes(routeDur)
+          if (dur) addChip(dur)
+        } else if (routeState === 'busy') {
+          addChip('…')
+        }
+
+        if (!start) {
+          addChip('Awal: tidak ada lokasi HP', 'muted')
+        } else if (!includeStart) {
+          addChip('Awal: dimatikan', 'muted')
+        } else if (dest && dest.distanceTo(start) < 30) {
+          addChip('Awal: terlalu dekat', 'muted')
         } else {
-          startPill.textContent = 'Awal: GPS jam'
-          startPill.classList.remove('ok')
+          addChip('Awal: lokasi HP', 'ok')
         }
       }
 
       function updateButtons() {
         var ready = destChosen && !!dest
-        var canUseStart = !!(ready && start && dest && distance(start, dest) >= 30)
         copyPrimary.disabled = !ready
         if (!ready) {
           copyPrimary.textContent = 'Pilih tujuan dulu'
-        } else if (canUseStart) {
-          copyPrimary.textContent = 'Salin awal & tujuan'
+        } else if (canUseStart()) {
+          copyPrimary.textContent = 'Salin rute'
         } else {
           copyPrimary.textContent = 'Salin tujuan'
         }
-        copyDestOnly.classList.toggle('hidden', !ready || !canUseStart)
-        copyDestOnly.disabled = !ready || !canUseStart
+      }
+
+      function updateStartUI() {
+        var tooClose = !!(start && dest && dest.distanceTo(start) < 30)
+        var disabled = !start || tooClose
+        startToggle.checked = includeStart
+        startToggle.disabled = disabled
+        startToggleWrap.classList.toggle('disabled', disabled)
       }
 
       function updateGmaps() {
-        if (!dest) {
+        if (!dest || !destChosen) {
           gmaps.href = 'https://www.google.com/maps'
           return
         }
-        if (destChosen && start && distance(start, dest) >= 30) {
+        if (start && includeStart && dest.distanceTo(start) >= 30) {
           gmaps.href =
             'https://www.google.com/maps/dir/?api=1&origin=' +
             encodeURIComponent(fmt(start)) +
             '&destination=' +
             encodeURIComponent(fmt(dest)) +
             '&travelmode=bicycling'
-        } else if (destChosen) {
+        } else {
           gmaps.href =
             'https://www.google.com/maps/search/?api=1&query=' +
             encodeURIComponent(fmt(dest))
-        } else {
-          gmaps.href = 'https://www.google.com/maps'
         }
       }
 
@@ -590,6 +784,7 @@
         try {
           var u = new URL(location.href)
           u.searchParams.delete('q')
+          u.searchParams.delete('name')
           if (destChosen && dest) u.searchParams.set('dest', fmt(dest))
           else u.searchParams.delete('dest')
           if (start) u.searchParams.set('start', fmt(start))
@@ -600,24 +795,23 @@
         }
       }
 
-      function updatePlaceName() {
-        if (destName) {
-          placeNameEl.textContent = destName
-          placeNameEl.classList.remove('hidden')
-        } else {
-          placeNameEl.textContent = ''
-          placeNameEl.classList.add('hidden')
-        }
+      function renderRouteState() {
+        routeFail.textContent = routeMsg
+        routeFail.classList.toggle('hidden', !routeMsg)
+        updateChips()
+        setTimeout(syncSheetHeight, 0)
       }
 
       function updateAll() {
         updateCoordinatesOnly()
-        updateStartPill()
+        updatePlaceName()
+        updateStartUI()
+        updateChips()
         updateButtons()
         updateGmaps()
-        updatePlaceName()
         syncUrl()
         scheduleRoute()
+        scheduleReverse()
         setTimeout(syncSheetHeight, 0)
       }
 
@@ -629,20 +823,9 @@
         routeBounds = null
       }
 
-      function fitRouteBounds() {
-        if (!start || !dest || distance(start, dest) < 30) {
-          showToast('Pilih tujuan yang berbeda dari titik awal.')
-          return
-        }
-        if (!routeBounds || !routeBounds.isValid()) routeBounds = L.latLngBounds([start, dest])
-        var top = sheet.offsetHeight + 30
-        var z = map.getBoundsZoom(routeBounds, false, L.point(40, top + 60))
-        map.setView(dest, Math.max(map.getMinZoom(), z - 1))
-        showToast('Zoom disesuaikan agar rute terlihat.')
-      }
-
       function scheduleRoute() {
         if (routeTimer) clearTimeout(routeTimer)
+        routeToken++
         routeTimer = setTimeout(updateRoute, 450)
       }
 
@@ -652,28 +835,38 @@
 
         if (!destChosen || !dest) {
           clearRoute()
-          routeInfo.textContent = 'Geser peta atau cari tempat untuk memilih tujuan.'
-          routeInfo.classList.remove('strong')
+          routeState = 'idle'
+          routeDist = null
+          routeDur = null
+          routeMsg = 'Geser peta atau cari tempat untuk memilih tujuan.'
+          renderRouteState()
           return
         }
 
         if (!start) {
           clearRoute()
-          routeInfo.textContent = 'Aktifkan lokasi untuk pratinjau rute sepeda. Titik tetap bisa disalin.'
-          routeInfo.classList.remove('strong')
+          routeState = 'idle'
+          routeDist = null
+          routeDur = null
+          routeMsg = 'Aktifkan lokasi HP untuk perkiraan jarak. Jam tetap memakai GPS-nya sendiri.'
+          renderRouteState()
           return
         }
 
         var straight = distance(start, dest)
         if (straight < 30) {
           clearRoute()
-          routeInfo.textContent = 'Tujuan masih di sekitar titik awal. Geser peta untuk memilih tujuan lain.'
-          routeInfo.classList.remove('strong')
+          routeState = 'idle'
+          routeDist = null
+          routeDur = null
+          routeMsg = 'Tujuan masih di sekitar titik awal. Geser peta untuk memilih tujuan lain.'
+          renderRouteState()
           return
         }
 
-        routeInfo.textContent = 'Menghitung rute sepeda...'
-        routeInfo.classList.remove('strong')
+        routeState = 'busy'
+        routeMsg = ''
+        renderRouteState()
 
         var url =
           OSRM +
@@ -715,19 +908,74 @@
             })
             routeLayer = L.layerGroup([casing, line]).addTo(map)
             routeBounds = line.getBounds()
-
-            var dur = minutes(route.duration)
-            routeInfo.textContent =
-              'Rute sepeda ' + km(route.distance) + (dur ? ' · ' + dur : '') +
-              ' · dari ' + startName
-            routeInfo.classList.add('strong')
+            routeState = 'ok'
+            routeDist = route.distance
+            routeDur = route.duration
+            routeMsg = ''
+            renderRouteState()
           })
           .catch(function () {
             if (token !== routeToken) return
             clearRoute()
-            routeInfo.textContent = 'Rute tidak ditemukan. Titik tetap bisa disalin.'
-            routeInfo.classList.remove('strong')
+            routeState = 'error'
+            routeDist = null
+            routeDur = null
+            routeMsg = 'Rute tidak ditemukan. Titik tetap bisa disalin.'
+            renderRouteState()
           })
+      }
+
+      function scheduleReverse() {
+        if (revTimer) clearTimeout(revTimer)
+        if (revAbort) {
+          revAbort.abort()
+          revAbort = null
+        }
+        if (!destChosen || nameFromSearch || overview) return
+        var wait = Math.max(900, 1200 - (Date.now() - lastRevAt))
+        revTimer = setTimeout(doReverse, wait)
+      }
+
+      function doReverse() {
+        revTimer = null
+        var c = map.getCenter()
+        var key = c.lat.toFixed(4) + ',' + c.lng.toFixed(4)
+        if (revCache[key] !== undefined) {
+          applyRevName(revCache[key], key)
+          return
+        }
+        lastRevAt = Date.now()
+        revAbort = new AbortController()
+        fetch(
+          NOMINATIM_REVERSE +
+            '?format=jsonv2&zoom=18&accept-language=id&lat=' +
+            c.lat.toFixed(6) +
+            '&lon=' +
+            c.lng.toFixed(6),
+          { signal: revAbort.signal }
+        )
+          .then(function (r) { return r.json() })
+          .then(function (d) {
+            var a = (d && d.address) || {}
+            var place =
+              (d && d.name) ||
+              [a.road, a.suburb || a.village || a.city_district]
+                .filter(Boolean)
+                .join(', ')
+            revCache[key] = cleanName(place)
+            applyRevName(revCache[key], key)
+          })
+          .catch(function () {
+            // tampilkan koordinat saja
+          })
+      }
+
+      function applyRevName(name, key) {
+        var c = map.getCenter()
+        if (key !== c.lat.toFixed(4) + ',' + c.lng.toFixed(4)) return
+        destName = name
+        updatePlaceName()
+        setTimeout(syncSheetHeight, 0)
       }
 
       function renderResults(items, query) {
@@ -758,10 +1006,12 @@
           btn.addEventListener('click', function () {
             userMoved = false
             destChosen = true
-            destName = name.textContent
+            destName = cleanName(name.textContent)
+            nameFromSearch = true
             dest = L.latLng(lat, lon)
             map.setView(dest, 16)
             resultsEl.classList.add('hidden')
+            setMode('pick')
             updateAll()
             setCollapsed(true)
             syncSheetHeight()
@@ -797,10 +1047,14 @@
               if (isFinite(lat) && isFinite(lon)) {
                 userMoved = false
                 destChosen = true
-                destName = first.name || (first.display_name || '').split(',')[0] || ''
+                destName = cleanName(
+                  first.name || (first.display_name || '').split(',')[0] || ''
+                )
+                nameFromSearch = true
                 dest = L.latLng(lat, lon)
                 map.setView(dest, 16)
                 resultsEl.classList.add('hidden')
+                setMode('pick')
                 updateAll()
                 setCollapsed(true)
                 return
@@ -816,12 +1070,46 @@
           })
       }
 
+      function trySearchCoords(q) {
+        var p = parseCoord(q)
+        if (!p) return false
+        userMoved = false
+        destChosen = true
+        destName = ''
+        nameFromSearch = false
+        dest = p
+        map.setView(p, 17)
+        resultsEl.classList.add('hidden')
+        setMode('pick')
+        updateAll()
+        setCollapsed(true)
+        return true
+      }
+
+      function buildPayload() {
+        var d = overview && dest ? dest : map.getCenter()
+        if (!overview) dest = L.latLng(d.lat, d.lng)
+        var withStart = !!(start && includeStart && dest.distanceTo(start) >= 30)
+        var name = cleanName(destName)
+        if (PAYLOAD_V >= 5 && (withStart || name)) {
+          return (
+            (withStart ? fmt(start) : '') +
+            ' | ' +
+            fmt(dest) +
+            (name ? ' | ' + name : '')
+          )
+        }
+        if (withStart) return fmt(start) + ' | ' + fmt(dest)
+        return fmt(dest)
+      }
+
       function copyText(text, button) {
         function done() {
-          showToast('Koordinat tersalin. Tempel di Settings.')
+          setMode('copied')
           if (button) {
             if (copyTimer) clearTimeout(copyTimer)
-            var old = button.textContent
+            var old = button.getAttribute('data-label') || button.textContent
+            button.setAttribute('data-label', old)
             button.textContent = 'Tersalin ✓'
             button.classList.add('success')
             copyTimer = setTimeout(function () {
@@ -849,12 +1137,57 @@
         }
       }
 
+      function updateViewRouteBtn() {
+        viewRoute.textContent = overview ? '⤡' : '⤢'
+        viewRoute.setAttribute('aria-label', overview ? 'Kembali ke pin' : 'Lihat rute')
+        viewRoute.title = overview ? 'Kembali ke pin' : 'Lihat rute'
+      }
+
+      function enterOverview() {
+        if (!destChosen || !dest || !routeBounds) {
+          showToast('Hitung rute dulu untuk melihat rute.')
+          return
+        }
+        savedView = { center: map.getCenter(), zoom: map.getZoom() }
+        overview = true
+        pinEl.style.display = 'none'
+        overviewMarker = L.marker(dest, { icon: destIcon, interactive: false }).addTo(map)
+        updateViewRouteBtn()
+        map.fitBounds(routeBounds, {
+          paddingTopLeft: [24, 84],
+          paddingBottomRight: [24, sheet.offsetHeight + 24]
+        })
+      }
+
+      function exitOverview(restoreView) {
+        overview = false
+        if (overviewMarker) {
+          map.removeLayer(overviewMarker)
+          overviewMarker = null
+        }
+        pinEl.style.display = ''
+        if (restoreView && savedView) {
+          map.setView(savedView.center, savedView.zoom)
+        }
+        updateViewRouteBtn()
+      }
+
+      function updateSearchClear() {
+        searchClear.classList.toggle('hidden', !searchInput.value)
+      }
+
       // Interaction: tap moves the pin to the tapped spot
       map.on('click', function (e) {
+        if (overview) {
+          exitOverview(false)
+          return
+        }
         resultsEl.classList.add('hidden')
+        setMode('pick')
         userMoved = true
         destChosen = true
         destName = ''
+        nameFromSearch = false
         dest = L.latLng(e.latlng.lat, e.latlng.lng)
         destCoordsEl.textContent = fmt(dest)
         map.panTo(e.latlng)
@@ -863,16 +1196,20 @@
       })
 
       map.on('dragstart', function () {
+        if (overview) exitOverview(false)
+        setMode('pick')
         userMoved = true
         destChosen = true
         destName = ''
+        nameFromSearch = false
       })
 
       map.on('move', function () {
-        updateCoordinatesOnly()
+        if (!overview) updateCoordinatesOnly()
       })
 
       map.on('moveend', function () {
+        if (overview) return
         if (userMoved || destChosen) destChosen = true
         dest = map.getCenter()
         updateAll()
@@ -880,7 +1217,18 @@
 
       document.getElementById('searchForm').addEventListener('submit', function (e) {
         e.preventDefault()
-        runSearch(searchInput.value, false)
+        if (!trySearchCoords(searchInput.value)) {
+          runSearch(searchInput.value, false)
+        }
+      })
+
+      searchInput.addEventListener('input', updateSearchClear)
+
+      searchClear.addEventListener('click', function () {
+        searchInput.value = ''
+        resultsEl.classList.add('hidden')
+        updateSearchClear()
+        searchInput.focus()
       })
 
       handleBtn.addEventListener('click', function () {
@@ -888,7 +1236,8 @@
       })
 
       viewRoute.addEventListener('click', function () {
-        fitRouteBounds()
+        if (overview) exitOverview(true)
+        else enterOverview()
       })
 
       document.getElementById('locateBtn').addEventListener('click', function () {
@@ -904,23 +1253,27 @@
         map.zoomOut()
       })
 
+      startToggle.addEventListener('change', function () {
+        includeStart = startToggle.checked
+        updateAll()
+      })
+
       copyPrimary.addEventListener('click', function () {
         if (!destChosen) {
           showToast('Geser peta atau cari tempat dulu.')
           return
         }
-        var c = map.getCenter()
-        dest = L.latLng(c.lat, c.lng)
-        var includeStart = !!(start && dest.distanceTo(start) >= 30)
-        var text = includeStart ? fmt(start) + ' | ' + fmt(dest) : fmt(dest)
-        copyText(text, copyPrimary)
+        copyText(buildPayload(), copyPrimary)
       })
 
-      copyDestOnly.addEventListener('click', function () {
-        if (!destChosen) return
-        var c = map.getCenter()
-        dest = L.latLng(c.lat, c.lng)
-        copyText(fmt(dest), copyDestOnly)
+      copyAgain.addEventListener('click', function () {
+        copyText(buildPayload(), copyAgain)
+      })
+
+      changeDest.addEventListener('click', function () {
+        setMode('pick')
+        setCollapsed(true)
+        updateAll()
       })
 
       window.addEventListener('resize', syncSheetHeight)
@@ -928,6 +1281,7 @@
       // Initial state
       var startParam = parseCoord(params.get('start'))
       var destParam = parseCoord(params.get('dest'))
+      var nameParam = cleanName(params.get('name'))
       var title = (params.get('title') || '').trim()
       var q = (params.get('q') || '').trim()
 
@@ -941,6 +1295,10 @@
         dest = destParam
         destChosen = true
         map.setView(dest, 14)
+        if (nameParam) {
+          destName = nameParam
+          nameFromSearch = true
+        }
       } else if (startParam) {
         map.setView(startParam, 14)
       } else {
@@ -966,13 +1324,17 @@
         dest = map.getCenter()
       }
 
+      updateViewRouteBtn()
+      updateSearchClear()
       updateAll()
       setCollapsed(true)
+      setMode('pick')
       syncSheetHeight()
       setTimeout(syncSheetHeight, 250)
 
       if (q && !destParam) {
         searchInput.value = q
+        updateSearchClear()
         runSearch(q, true)
       }
     })()

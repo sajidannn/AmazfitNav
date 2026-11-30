@@ -75,11 +75,14 @@ Bip 6 memakai GPS **single-band**. Untuk fix yang cepat:
 ## Fitur navigasi
 
 - Rute sepeda dari HP (Nominatim + OSRM) dikirim lewat BLE
-- **Settings satu halaman**: judul opsional, pratinjau rute, tombol pilih titik,
-  kolom koordinat dengan tombol hapus, dan tombol simpan
-- **Map Picker**: panel bawah ringkas yang bisa dibuka/tutup, pin tujuan di tengah,
-  cari tempat, lokasi saya, pratinjau rute sepeda, tombol "Lihat rute",
-  lalu salin `awal | tujuan` ke Settings
+- **Settings satu halaman**: banner status, kolom **Tujuan** sebagai isian utama,
+  nama rute dan titik awal sebagai kolom sekunder, tombol × per kolom,
+  tempel sekali (`awal | tujuan | nama`) langsung mengisi semua kolom,
+  pratinjau dengan chip jarak/waktu, tombol Simpan/Perbarui, dan Kosongkan rute dua ketukan
+- **Map Picker**: panel bawah dengan nama tempat + reverse geocode,
+  chip jarak/waktu/titik awal, panel panduan 3 langkah setelah menyalin,
+  toggle lokasi HP sebagai titik awal, serta mode "Lihat rute"
+- Isi clipboard membawa nama tempat, jadi jam menampilkan nama tujuan (bukan koordinat mentah)
 - Map-matching per segmen, progress, sisa jarak
 - Panah belokan, nama jalan, getar 100 m sebelum belokan
 - Deteksi off-route + reroute otomatis
@@ -93,6 +96,15 @@ Permission yang dipakai: `data:user.hd.workout`, `device:os.geolocation`,
 `device:os.compass`, `device:os.local_storage`.
 
 Peta vektor: © OpenFreeMap · © OpenMapTiles · Data © OpenStreetMap contributors.
+
+## Dokumen desain
+
+- [`FLOW-picker-settings.md`](FLOW-picker-settings.md) — alur Settings ↔ Map Picker dan kontrak payload clipboard
+- [`DESIGN-settings.md`](DESIGN-settings.md) — spesifikasi halaman Settings
+- [`DESIGN-map-picker.md`](DESIGN-map-picker.md) — spesifikasi Map Picker
+
+Kontrak payload: `awal | tujuan | nama` (nama opsional, maks. 80 karakter).
+Settings mengirim `v=5` ke picker; tanpa `v` picker tetap memakai format lama.
 
 ## Roadmap
 
