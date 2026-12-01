@@ -74,7 +74,8 @@ Bip 6 memakai GPS **single-band**. Untuk fix yang cepat:
 
 ## Fitur navigasi
 
-- Rute sepeda dari HP (Nominatim + OSRM) dikirim lewat BLE
+- Rute dari HP (Nominatim + OSRM) dikirim lewat BLE
+- Pilihan mode rute **Sepeda** (jalur sepeda) atau **Motor** (jalan raya)
 - **Settings satu halaman**: banner status, kolom **Tujuan** sebagai isian utama,
   nama rute dan titik awal sebagai kolom sekunder, tombol × per kolom,
   tempel sekali (`awal | tujuan | nama`) langsung mengisi semua kolom,

@@ -579,19 +579,6 @@ function drawTurn(code, cx, cy) {
   canvas.drawLine({ x1: cx, y1: cy - s, x2: cx + px(16), y2: cy - s + px(16) })
 }
 
-function smoothScreenPath(points) {
-  if (points.length < 3) return points
-  const out = [points[0]]
-  for (let i = 0; i < points.length - 1; i++) {
-    const a = points[i]
-    const b = points[i + 1]
-    out.push({ x: a.x * 0.75 + b.x * 0.25, y: a.y * 0.75 + b.y * 0.25 })
-    out.push({ x: a.x * 0.25 + b.x * 0.75, y: a.y * 0.25 + b.y * 0.75 })
-  }
-  out.push(points[points.length - 1])
-  return out
-}
-
 function drawCockpitBars() {
   if (!canvas) return
   canvas.drawRect({ x1: 0, y1: 0, x2: W, y2: px(48), color: 0x000000 })
@@ -788,10 +775,12 @@ function redraw() {
       const s = projectWith(p[0], p[1], proj)
       routePts.push({ x: s[0], y: s[1] })
     }
-    const smoothRoute = smoothScreenPath(routePts)
 
+    // Gambar garis rute apa adanya (tanpa Chaikin smoothing) supaya sudut
+    // belokan tetap tajam dan pas dengan jalan. Smoothing lama memotong
+    // tikungan jadi garis diagonal yang meleset dari jalur.
     canvas.setPaint({ color: 0x3a2505, line_width: px(14) })
-    canvas.strokePoly({ data_array: smoothRoute, color: 0x3a2505 })
+    canvas.strokePoly({ data_array: routePts, color: 0x3a2505 })
 
     canvas.setPaint({ color: 0xffb020, line_width: px(8) })
     const split = Math.max(0, Math.min(near.index, routePts.length - 1))
@@ -799,13 +788,13 @@ function redraw() {
     const ahead = routePts.slice(split)
     if (passed.length >= 2) {
       canvas.strokePoly({
-        data_array: smoothScreenPath(passed),
+        data_array: passed,
         color: 0x6b4a12
       })
     }
     if (ahead.length >= 2) {
       canvas.strokePoly({
-        data_array: smoothScreenPath(ahead),
+        data_array: ahead,
         color: 0xffb020
       })
     }

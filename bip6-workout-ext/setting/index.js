@@ -85,7 +85,7 @@ function coordMapUrl(coord) {
   )
 }
 
-function pickerUrl(originText, destText, title, destName) {
+function pickerUrl(originText, destText, title, destName, mode) {
   const params = ['v=5']
   const origin = parseCoords(originText)
   const dest = parseCoords(destText)
@@ -97,7 +97,61 @@ function pickerUrl(originText, destText, title, destName) {
   }
   if (title) params.push('title=' + encodeURIComponent(title.slice(0, 80)))
   if (destName) params.push('name=' + encodeURIComponent(destName.slice(0, 80)))
+  if (mode === 'motor') params.push('mode=motor')
   return PICKER_BASE + '?' + params.join('&')
+}
+
+// Pilihan mode rute: sepeda (jalur sepeda) atau motor (jalan raya).
+function modeSelector(current, onPick) {
+  const options = [
+    { id: 'bike', label: 'Sepeda', sub: 'Jalur sepeda' },
+    { id: 'motor', label: 'Motor', sub: 'Jalan raya' }
+  ]
+  return View(
+    {
+      style: {
+        display: 'flex',
+        flexDirection: 'row',
+        gap: '8px'
+      }
+    },
+    options.map((o) => {
+      const active = current === o.id
+      return View(
+        {
+          style: {
+            flex: 1,
+            minHeight: '48px',
+            borderRadius: '12px',
+            border: '1.5px solid ' + (active ? PRIMARY : LINE_STRONG),
+            backgroundColor: active ? '#eef2ff' : CARD,
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: '1px'
+          },
+          onClick: () => onPick(o.id)
+        },
+        [
+          Text(
+            {
+              style: {
+                fontSize: '14px',
+                fontWeight: '800',
+                color: active ? PRIMARY : INK
+              }
+            },
+            o.label
+          ),
+          Text(
+            { style: { fontSize: '11px', color: active ? PRIMARY : FAINT } },
+            o.sub
+          )
+        ]
+      )
+    })
+  )
 }
 
 function statusTheme(kind) {
@@ -376,6 +430,8 @@ AppSettingsPage({
     const savedTitle = (store.getItem('routeTitle') || '').trim()
     const savedDest = (store.getItem('destQuery') || '').trim()
     const savedOrigin = (store.getItem('originQuery') || '').trim()
+    const savedMode = (store.getItem('routeMode') || 'bike') === 'motor' ? 'motor' : 'bike'
+    const modeText = (store.getItem('modeText') || savedMode) === 'motor' ? 'motor' : 'bike'
 
     const hasCoordText = storageHas(store, 'coordText')
     const legacy = parsePayload(hasCoordText ? store.getItem('coordText') || '' : '')
@@ -525,7 +581,7 @@ AppSettingsPage({
         encodeURIComponent(destText)
     }
 
-    const picker = pickerUrl(originText, destText, titleText, destName)
+    const picker = pickerUrl(originText, destText, titleText, destName, modeText)
     const saveLabel = busy
       ? 'Menyimpan…'
       : dirty || !savedDest
@@ -679,6 +735,22 @@ AppSettingsPage({
         card([
           sectionLabel('Rute'),
 
+          modeSelector(modeText, (mode) => {
+            if (mode === modeText) return
+            store.setItem('routeMode', mode)
+            store.setItem('modeText', mode)
+            store.setItem(
+              'routeStatus',
+              mode === 'motor' ? 'Mode motor · menyiapkan rute...' : 'Mode sepeda · menyiapkan rute...'
+            )
+            store.setItem('routeStatusKind', 'busy')
+            store.setItem(
+              'saveNonce',
+              String(Date.now()) + ':' + Math.random().toString(36).slice(2, 7)
+            )
+          }),
+
+          divider(),
           clearableField({
             leading: View({
               style: {
@@ -780,7 +852,7 @@ AppSettingsPage({
                 lineHeight: '17px'
               }
             },
-            'Saat bersepeda, jam memakai posisi GPS-nya sendiri. Titik ini hanya untuk perkiraan jarak di pratinjau.'
+            'Saat berkendara, jam memakai posisi GPS-nya sendiri. Titik ini hanya untuk perkiraan jarak di pratinjau.'
           )
         ].filter(Boolean)),
 

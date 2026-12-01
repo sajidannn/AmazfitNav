@@ -6,9 +6,12 @@ import { inflate } from 'pako'
 const messageBuilder = new MessageBuilder()
 
 const NOMINATIM = 'https://nominatim.openstreetmap.org/search'
-const OSRM = 'https://routing.openstreetmap.de/routed-bike/route/v1/cycling'
+const ROUTE_BASE = {
+  bike: 'https://routing.openstreetmap.de/routed-bike/route/v1/cycling',
+  motor: 'https://routing.openstreetmap.de/routed-car/route/v1/driving'
+}
 const TILE_BASE = 'https://tiles.openfreemap.org/planet/latest'
-const UA = 'BikeNavEXT/1.12.0 (personal Zepp OS project)'
+const UA = 'BikeNavEXT/1.14.0 (personal Zepp OS project)'
 const MAP_TTL = 10 * 60 * 1000
 const MAP_MAX_TILES = 12
 const MAP_CORRIDOR_M = 400
@@ -185,69 +188,70 @@ function haversine(a, b) {
   return 2 * R * Math.atan2(Math.sqrt(x), Math.sqrt(1 - x))
 }
 
+function bearingBetween(a, b) {
+  const dLon = ((b[1] - a[1]) * Math.PI) / 180
+  const y = Math.sin(dLon) * Math.cos((b[0] * Math.PI) / 180)
+  const x =
+    Math.cos((a[0] * Math.PI) / 180) * Math.sin((b[0] * Math.PI) / 180) -
+    Math.sin((a[0] * Math.PI) / 180) *
+      Math.cos((b[0] * Math.PI) / 180) *
+      Math.cos(dLon)
+  return ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360
+}
+
+// Simpan titik sudut & kurva, jarangkan bagian lurus.
+// Ini yang bikin belokan tampil "siku" mengikuti jalan, bukan garis diagonal
+// hasil memotong tikungan.
+function keepCorners(pts, angleTh, distTh) {
+  if (pts.length <= 2) return pts
+  const out = [pts[0]]
+  let lastKept = 0
+  let acc = 0
+  for (let i = 1; i < pts.length - 1; i++) {
+    const b1 = bearingBetween(pts[i - 1], pts[i])
+    const b2 = bearingBetween(pts[i], pts[i + 1])
+    const turn = Math.abs(((b2 - b1 + 540) % 360) - 180)
+    acc += turn
+    const d = haversine(pts[lastKept], pts[i])
+    if (turn >= angleTh || acc >= angleTh * 1.5 || d >= distTh) {
+      out.push(pts[i])
+      lastKept = i
+      acc = 0
+    }
+  }
+  const last = pts[pts.length - 1]
+  if (out[out.length - 1] !== last) out.push(last)
+  return out
+}
+
+function uniformThin(pts, maxPts) {
+  const step = Math.ceil(pts.length / maxPts)
+  const out = []
+  for (let i = 0; i < pts.length; i += step) out.push(pts[i])
+  const last = pts[pts.length - 1]
+  if (out[out.length - 1] !== last) out.push(last)
+  return out
+}
+
 function simplify(points, minM, maxPts) {
   if (points.length <= 2) return points
   void minM
-  // Douglas-Peucker: selalu pertahankan simpangan maksimal per segmen, beda
-  // dengan thinning indeks yang bisa membuang titik sudut jalan. Mulai dari
-  // toleransi 5 m, naik bertahap sampai <= maxPts (target ~250 seperti semula).
-  const epsSteps = [5, 8, 12, 20, 30, 50]
-  let result = points
-  for (let i = 0; i < epsSteps.length; i++) {
-    result = douglasPeucker(points, epsSteps[i])
-    if (result.length <= maxPts) break
+  // Jangan pakai toleransi besar: tikungan akan terpotong jadi garis lurus
+  // diagonal. Sudut dipertahankan, bagian lurus yang dijarangkan.
+  const attempts = [
+    [6, 30],
+    [8, 45],
+    [12, 70],
+    [18, 110],
+    [26, 170],
+    [36, 260],
+    [50, 400]
+  ]
+  for (let i = 0; i < attempts.length; i++) {
+    const r = keepCorners(points, attempts[i][0], attempts[i][1])
+    if (r.length <= maxPts) return r
   }
-  if (result.length > maxPts) {
-    // Fallback terakhir: thinning indeks agar tidak melebihi batas BLE.
-    const step = Math.ceil(result.length / maxPts)
-    const thinned = []
-    for (let i = 0; i < result.length; i += step) thinned.push(result[i])
-    if (thinned[thinned.length - 1] !== result[result.length - 1]) {
-      thinned.push(result[result.length - 1])
-    }
-    result = thinned
-  }
-  return result
-}
-
-function douglasPeucker(pts, epsM) {
-  if (pts.length < 3) return pts
-  const lat0 = pts[0][0]
-  const kx = 111320 * Math.cos((lat0 * Math.PI) / 180)
-  const ky = 111320
-  const xy = pts.map((p) => [p[1] * kx, p[0] * ky])
-  const keep = new Uint8Array(pts.length)
-  keep[0] = keep[pts.length - 1] = 1
-  const stack = [[0, pts.length - 1]]
-  while (stack.length) {
-    const seg = stack.pop()
-    const s = seg[0]
-    const e = seg[1]
-    const ax = xy[s][0]
-    const ay = xy[s][1]
-    const bx = xy[e][0]
-    const by = xy[e][1]
-    const dx = bx - ax
-    const dy = by - ay
-    const l2 = dx * dx + dy * dy
-    let maxD = 0
-    let idx = -1
-    for (let i = s + 1; i < e; i++) {
-      let t = l2 ? ((xy[i][0] - ax) * dx + (xy[i][1] - ay) * dy) / l2 : 0
-      if (t < 0) t = 0
-      else if (t > 1) t = 1
-      const d = Math.hypot(xy[i][0] - (ax + t * dx), xy[i][1] - (ay + t * dy))
-      if (d > maxD) {
-        maxD = d
-        idx = i
-      }
-    }
-    if (maxD > epsM && idx > 0) {
-      keep[idx] = 1
-      stack.push([s, idx], [idx, e])
-    }
-  }
-  return pts.filter((_, i) => keep[i])
+  return uniformThin(points, maxPts)
 }
 
 function bodyToBytes(body) {
@@ -746,8 +750,15 @@ function mapTurn(type, modifier, exit) {
   return 'S'
 }
 
+function routeMode() {
+  const m = settings.settingsStorage.getItem('routeMode') || 'bike'
+  return m === 'motor' ? 'motor' : 'bike'
+}
+
 function configKey() {
   return (
+    routeMode() +
+    '|' +
     (settings.settingsStorage.getItem('destQuery') || '') +
     '|' +
     (settings.settingsStorage.getItem('originQuery') || '') +
@@ -896,6 +907,7 @@ async function refreshPreview() {
       url,
       dist,
       dur,
+      mode: routeMode(),
       hasRoute: !!routePts,
       destQuery: destQ,
       originQuery: originQ,
@@ -909,9 +921,10 @@ async function refreshPreview() {
 
     if (origin && routePts) {
       const durText = dur > 0 ? ' · ' + Math.max(1, Math.round(dur / 60)) + ' mnt' : ''
-      setRouteStatus('Rute siap · ' + kmText(dist) + durText, 'ok')
+      const modeLabel = previewData.mode === 'motor' ? 'Rute motor' : 'Rute sepeda'
+      setRouteStatus(modeLabel + ' siap · ' + kmText(dist) + durText, 'ok')
     } else if (origin) {
-      setRouteStatus('Titik siap · rute sepeda tidak ditemukan.', 'warn')
+      setRouteStatus('Titik siap · rute tidak ditemukan.', 'warn')
     } else if (originFailed) {
       setRouteStatus('Awal tidak ditemukan · tujuan tetap tersimpan.', 'warn')
     } else {
@@ -951,7 +964,10 @@ function onConfigChanged() {
 }
 
 async function computeRoute(originLat, originLon, dest) {
+  const mode = routeMode()
   const key =
+    mode +
+    ';' +
     originLat.toFixed(4) +
     ',' +
     originLon.toFixed(4) +
@@ -966,7 +982,7 @@ async function computeRoute(originLat, originLon, dest) {
   }
 
   const url =
-    OSRM +
+    ROUTE_BASE[mode] +
     '/' +
     originLon.toFixed(6) +
     ',' +
@@ -987,7 +1003,9 @@ async function computeRoute(originLat, originLon, dest) {
 
   const route = data.routes[0]
   const coords = route.geometry.coordinates.map((c) => [c[1], c[0]])
-  const pts = simplify(coords, 15, 150)
+  // 300 titik: cukup rapat supaya garis rute tetap menempel di jalan
+  // (deviasi < ~4 m) tapi masih wajar untuk BLE.
+  const pts = simplify(coords, 15, 300)
 
   // Jarak kumulatif polyline hasil penyederhanaan (sama dengan basis cum di jam)
   const cumPoly = [0]
@@ -1048,6 +1066,7 @@ async function computeRoute(originLat, originLon, dest) {
 
   const result = {
     dest: dest.name,
+    mode,
     pts,
     steps,
     totalM: Math.round(osrmTotal),

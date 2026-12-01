@@ -453,7 +453,7 @@
           <input id="startToggle" type="checkbox" checked />
           <span class="toggle-text">Sertakan lokasi HP sebagai titik awal</span>
         </label>
-        <div class="toggle-hint">Hanya untuk perkiraan jarak di Settings. Jam memakai GPS-nya sendiri saat bersepeda.</div>
+        <div class="toggle-hint">Hanya untuk perkiraan jarak di Settings. Jam memakai GPS-nya sendiri saat berkendara.</div>
         <div class="subactions">
           <a id="gmaps" class="linkbtn" href="https://www.google.com/maps" target="_blank" rel="noopener">Buka Gmaps</a>
           <span id="geoStatus" class="hidden"></span>
@@ -485,11 +485,15 @@
     (function () {
       'use strict'
 
-      var OSRM = 'https://routing.openstreetmap.de/routed-bike/route/v1/cycling'
+      var params = new URLSearchParams(location.search)
+      var ROUTE_MODE = params.get('mode') === 'motor' ? 'motor' : 'bike'
+      var OSRM =
+        ROUTE_MODE === 'motor'
+          ? 'https://routing.openstreetmap.de/routed-car/route/v1/driving'
+          : 'https://routing.openstreetmap.de/routed-bike/route/v1/cycling'
       var NOMINATIM = 'https://nominatim.openstreetmap.org/search'
       var NOMINATIM_REVERSE = 'https://nominatim.openstreetmap.org/reverse'
       var DEFAULT_CENTER = [-6.2, 106.816]
-      var params = new URLSearchParams(location.search)
       var PAYLOAD_V = Number(params.get('v')) || 4
 
       var sheet = document.getElementById('sheet')
