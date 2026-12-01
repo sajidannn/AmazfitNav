@@ -16,7 +16,6 @@ const MAP_TTL = 10 * 60 * 1000
 const MAP_MAX_TILES = 12
 const MAP_CORRIDOR_M = 400
 const MAP_VIEW_RADIUS_M = 2000
-const MAP_REREQUEST_M = 800
 
 let geocodeCache = new Map()
 let lastNominatimAt = 0
@@ -376,15 +375,6 @@ function routeBox(pts, padM) {
   return [minLat - padLat, minLon - padLon, maxLat + padLat, maxLon + padLon]
 }
 
-function chooseMapZoom(bb) {
-  const spanLat = haversine([bb[0], bb[1]], [bb[2], bb[1]])
-  const spanLon = haversine([bb[0], bb[1]], [bb[0], bb[3]])
-  const span = Math.max(spanLat, spanLon)
-  if (span > 12000) return 12
-  if (span > 5000) return 13
-  return 14
-}
-
 // Zoom dari radius pandang rider, bukan span rute. z14 = detail penuh untuk area 2km.
 function zoomForView(radiusM) {
   if (radiusM <= 1200) return 15
@@ -429,19 +419,6 @@ function tileListAround(lat, lon, z, radiusM) {
     const db = (b[0] - (lonToTile(lon, z))) ** 2 + (b[1] - latToTile(lat, z)) ** 2
     return da - db
   })
-  return out
-}
-
-function tileList(bb, z) {
-  const n = Math.pow(2, z)
-  const x0 = Math.max(0, Math.min(n - 1, lonToTile(bb[1], z)))
-  const x1 = Math.max(0, Math.min(n - 1, lonToTile(bb[3], z)))
-  const y0 = Math.max(0, Math.min(n - 1, latToTile(bb[2], z)))
-  const y1 = Math.max(0, Math.min(n - 1, latToTile(bb[0], z)))
-  const out = []
-  for (let x = x0; x <= x1; x++) {
-    for (let y = y0; y <= y1; y++) out.push([x, y])
-  }
   return out
 }
 
@@ -491,7 +468,6 @@ async function buildMapData(pts, key, anchorLat, anchorLon) {
   // Bounding-box koridor rute untuk near-check fitur.
   const routeBB = routeBox(pts, MAP_CORRIDOR_M)
   distToPolyline._bb = routeBB
-  const latStep = 360 / Math.pow(2, z)
   const tilesAll = tileListAround(anchor[0], anchor[1], z, MAP_VIEW_RADIUS_M)
   const tiles = []
   const n = Math.pow(2, z)
@@ -726,19 +702,58 @@ async function handleMapRequest(ctx, msg) {
 }
 
 
+function normDir(d) {
+  if (!isFinite(d)) return 0
+  let n = ((d % 360) + 360) % 360
+  if (n > 180) n -= 360
+  return Math.round(n)
+}
+
+// Arah keluar bundaran dari nomor exit (lalu lintas kiri: exit 1 = kiri).
+// Dipakai hanya kalau bearing OSRM tidak tersedia.
+function rbDirFromExit(ex) {
+  if (ex === 1) return -90
+  if (ex === 3) return 90
+  if (ex !== null && ex !== undefined && ex >= 4) return 180
+  return 0
+}
+
 function mapTurn(type, modifier, exit) {
   if (type === 'arrive') return 'A'
   if (type === 'depart') return 'D'
-  // OSRM roundabout: type='rotary' dengan maneuver.exit. Exit adalah indeks
-  // jalan keluar (1-based). Kita tidak punya info arah di jam, jadi tampilkan
-  // sebagai panah keluar roundabout (pakai kode baru) dan bukan kiri/kanan biasa.
-  if (type === 'rotary' || type === 'roundabout') {
+  // Bundaran: entry (rotary/roundabout/roundabout turn) dan exit
+  // (exit rotary/exit roundabout) memakai glyph RB yang sama supaya fase
+  // "masuk bundaran" dan "ambil pintu keluar" tampil konsisten.
+  if (
+    type === 'rotary' ||
+    type === 'roundabout' ||
+    type === 'roundabout turn' ||
+    type === 'exit rotary' ||
+    type === 'exit roundabout'
+  ) {
     if (exit === 1) return 'RB1'
     if (exit === 2) return 'RB2'
     if (exit === 3) return 'RB3'
     if (exit === 4) return 'RB4'
     return 'RB'
   }
+  // Sinyal OSRM asli (terlihat di profil motor): merge + ramp.
+  if (type === 'merge') return 'MG'
+  if (type === 'on ramp' || type === 'off ramp') {
+    return (modifier || '').indexOf('left') >= 0 ? 'RPL' : 'RPR'
+  }
+  if (type === 'fork') {
+    return (modifier || '').indexOf('left') >= 0 ? 'FL' : 'FR'
+  }
+  // Heuristik keep: continue/end of road dengan sisi kiri/kanan.
+  if (type === 'end of road' || type === 'continue') {
+    const mod = modifier || ''
+    if (mod.indexOf('left') >= 0) return 'KL'
+    if (mod.indexOf('right') >= 0) return 'KR'
+    return 'S'
+  }
+  // Lanjut jalan yang sama (cuma ganti nama): bukan belokan, jangan getar.
+  if (type === 'new name' || type === 'notification') return 'S'
   const mod = modifier || ''
   if (mod.indexOf('uturn') >= 0) return 'U'
   if (mod.indexOf('sharp left') >= 0) return 'SHL'
@@ -883,12 +898,14 @@ async function refreshPreview() {
     setRouteStatus('Menghitung rute sepeda...', 'busy')
 
     let routePts = null
+    let routeSteps = null
     let dist = -1
     let dur = -1
     if (origin) {
       try {
         const route = await computeRoute(origin.lat, origin.lon, dest)
         routePts = route.pts
+        routeSteps = route.steps
         dist = route.totalM
         dur = route.totalS
       } catch (e) {
@@ -900,6 +917,16 @@ async function refreshPreview() {
     }
 
     const url = staticMapUrl(origin, dest, routePts)
+    const previewSteps = Array.isArray(routeSteps)
+      ? routeSteps.map((s) => ({
+          at: Math.round(s.at || 0),
+          turn: s.turn || 'S',
+          name: (s.name || '').slice(0, 40),
+          dist: Math.round(s.dist || 0),
+          ...(isFinite(s.dir) ? { dir: s.dir } : {}),
+          ...(isFinite(s.rbExitAt) ? { rbExitAt: Math.round(s.rbExitAt) } : {})
+        }))
+      : null
     const previewData = {
       title,
       dest,
@@ -908,11 +935,12 @@ async function refreshPreview() {
       dist,
       dur,
       mode: routeMode(),
+      steps: previewSteps,
       hasRoute: !!routePts,
       destQuery: destQ,
       originQuery: originQ,
       originSource: origin ? 'manual' : 'none',
-      v: 2,
+      v: 3,
       updated: Date.now()
     }
 
@@ -1040,6 +1068,7 @@ async function computeRoute(originLat, originLon, dest) {
 
   const rawSteps = route.legs && route.legs[0] && route.legs[0].steps ? route.legs[0].steps : []
   const steps = []
+  const rbStack = []
   let cumOsrm = 0
   for (let i = 0; i < rawSteps.length; i++) {
     const s = rawSteps[i]
@@ -1054,12 +1083,42 @@ async function computeRoute(originLat, originLon, dest) {
       const at = isFinite(mLat) && isFinite(mLon)
         ? Math.round(projectToPoly(mLat, mLon) * (osrmTotal / polyTotal))
         : Math.round(cumOsrm)
-      steps.push({
+      const turn = mapTurn(type, mod, exit)
+      const step = {
         at,
-        turn: mapTurn(type, mod, exit),
+        turn,
         name: s.name || '',
         dist: Math.round(s.distance || 0)
-      })
+      }
+      // Arah putar: sudut signed bearing_before -> bearing_after dari OSRM.
+      if (isFinite(m.bearing_before) && isFinite(m.bearing_after)) {
+        step.dir = normDir(m.bearing_after - m.bearing_before)
+      }
+      // Pasangkan entry/exit bundaran supaya fase "di dalam bundaran" bisa
+      // dirender dengan panah kemajuan yang sama.
+      if (type === 'rotary' || type === 'roundabout' || type === 'roundabout turn') {
+        if (typeof exit === 'number') {
+          rbStack.push({ exit, index: steps.length })
+        }
+      } else if (type === 'exit rotary' || type === 'exit roundabout') {
+        for (let k = rbStack.length - 1; k >= 0; k--) {
+          if (rbStack[k].exit !== exit) continue
+          steps[rbStack[k].index].rbExitAt = at
+          step.rbEntryAt = steps[rbStack[k].index].at
+          rbStack.splice(k, 1)
+          break
+        }
+      }
+      // Arah keluar bundaran: dari bearing exit OSRM kalau ada, kalau tidak
+      // dari nomor exit (lalu lintas kiri: exit 1 = kiri).
+      if (turn === 'RB' || turn === 'RB1' || turn === 'RB2' || turn === 'RB3' || turn === 'RB4') {
+        if (isFinite(m.bearing_before) && isFinite(m.bearing_after)) {
+          step.rbDir = normDir(m.bearing_after - m.bearing_before)
+        } else {
+          step.rbDir = rbDirFromExit(exit)
+        }
+      }
+      steps.push(step)
     }
     cumOsrm += s.distance || 0
   }
@@ -1207,7 +1266,7 @@ AppSideService({
         saved = null
       }
       const age = saved && saved.updated ? Date.now() - saved.updated : Infinity
-      if (hasDest && (!saved || saved.v !== 2 || age > 15 * 60 * 1000)) {
+      if (hasDest && (!saved || saved.v !== 3 || age > 15 * 60 * 1000)) {
         setTimeout(refreshPreview, 400)
       }
     } catch (e) {

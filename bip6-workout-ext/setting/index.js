@@ -381,6 +381,47 @@ function infoChip(text, tone) {
   )
 }
 
+function turnLabel(t) {
+  if (t === 'S') return 'Lurus'
+  if (t === 'L') return 'Belok kiri'
+  if (t === 'R') return 'Belok kanan'
+  if (t === 'SL') return 'Serong kiri'
+  if (t === 'SR') return 'Serong kanan'
+  if (t === 'SHL') return 'Belok tajam kiri'
+  if (t === 'SHR') return 'Belok tajam kanan'
+  if (t === 'U') return 'Putar balik'
+  if (t === 'FL') return 'Ikuti kiri (percabangan)'
+  if (t === 'FR') return 'Ikuti kanan (percabangan)'
+  if (t === 'KL') return 'Tetap di kiri'
+  if (t === 'KR') return 'Tetap di kanan'
+  if (t === 'MG') return 'Gabung jalur'
+  if (t === 'RPL') return 'Keluar ramp kiri'
+  if (t === 'RPR') return 'Keluar ramp kanan'
+  if (t === 'RB1' || t === 'RB2' || t === 'RB3' || t === 'RB4') {
+    return 'Bundaran, ambil pintu ' + t.slice(2)
+  }
+  if (t === 'RB') return 'Bundaran'
+  if (t === 'A') return 'Tiba'
+  if (t === 'D') return 'Berangkat'
+  return 'Lurus'
+}
+
+function turnArrow(t) {
+  if (t === 'L' || t === 'SHL') return '←'
+  if (t === 'R' || t === 'SHR') return '→'
+  if (t === 'SL' || t === 'FL') return '↖'
+  if (t === 'SR' || t === 'FR') return '↗'
+  if (t === 'U') return '↩'
+  if (t === 'KL') return '⇤'
+  if (t === 'KR') return '⇥'
+  if (t === 'MG') return '⤴'
+  if (t === 'RPL' || t === 'RPR') return '⤴'
+  if (t === 'RB1' || t === 'RB2' || t === 'RB3' || t === 'RB4' || t === 'RB') return '⟳'
+  if (t === 'A') return '◎'
+  if (t === 'D') return '●'
+  return '↑'
+}
+
 function statusChip(text, tone) {
   let bg = SOFT
   let border = LINE
@@ -404,6 +445,45 @@ function statusChip(text, tone) {
       }
     },
     [Text({ style: { fontSize: '12px', fontWeight: '700', color: color } }, text)]
+  )
+}
+
+function stepRow(s, gap) {
+  const left = turnArrow(s.turn) + '  ' + turnLabel(s.turn)
+  const right = km(gap)
+  const name = (s.name || '').trim()
+  return View(
+    {
+      style: {
+        display: 'flex',
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: '8px',
+        padding: '8px 10px',
+        borderRadius: '10px',
+        backgroundColor: SOFT,
+        border: '1px solid ' + LINE
+      }
+    },
+    [
+      View({ style: { flex: 1, minWidth: 0 } }, [
+        Text(
+          { style: { fontSize: '13px', fontWeight: '800', color: INK } },
+          left
+        ),
+        name
+          ? Text(
+              { style: { fontSize: '12px', color: SUB } },
+              name.slice(0, 60)
+            )
+          : null
+      ].filter(Boolean)),
+      Text(
+        { style: { fontSize: '12px', fontWeight: '700', color: SUB, flexShrink: 0 } },
+        right
+      )
+    ]
   )
 }
 
@@ -543,6 +623,37 @@ AppSettingsPage({
     }
 
     const showStraightHint = hasPreview && !preview.hasRoute
+
+    // Daftar belokan untuk observability: rute yang sama persis dikirim ke jam,
+    // jadi kasus "bundaran tapi panah lurus" bisa dibuktikan dari datanya.
+    const stepCards = []
+    if (
+      preview &&
+      preview.hasRoute &&
+      Array.isArray(preview.steps) &&
+      preview.steps.length
+    ) {
+      const raw = preview.steps
+      let prevAt = 0
+      for (let i = 0; i < raw.length && stepCards.length < 25; i++) {
+        const s = raw[i]
+        if (!s || s.turn === 'D') {
+          prevAt = s && isFinite(s.at) ? s.at : prevAt
+          continue
+        }
+        const at = isFinite(s.at) ? Math.round(s.at) : 0
+        stepCards.push(stepRow(s, Math.max(0, at - prevAt)))
+        prevAt = at
+      }
+      if (raw.length > stepCards.length + 1) {
+        stepCards.push(
+          Text(
+            { style: { fontSize: '12px', color: FAINT } },
+            '… +' + (raw.length - stepCards.length - 1) + ' belokan lagi'
+          )
+        )
+      }
+    }
 
     let routeChip = { text: 'Belum ada rute', tone: 'muted' }
     if (dirty) {
@@ -954,6 +1065,19 @@ AppSettingsPage({
                   }
                 },
                 'Perkiraan jarak muncul jika titik awal terisi (otomatis saat memilih lewat peta).'
+              )
+            : null,
+
+          stepCards.length
+            ? View(
+                {
+                  style: {
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '8px'
+                  }
+                },
+                [sectionLabel('Belokan'), ...stepCards]
               )
             : null,
 

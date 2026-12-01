@@ -349,6 +349,53 @@
     #geoStatus { font-size: 12px; line-height: 1.4; color: var(--muted); }
     .attrib { margin-top: 8px; font-size: 11px; color: #64748b; }
 
+    /* Turn QA: daftar belokan persis mapping yang dipakai jam */
+    #turnList {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      margin-top: 8px;
+    }
+    .turn-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 7px 10px;
+      border: 1px solid var(--chip-line);
+      border-radius: 10px;
+      background: var(--chip-bg);
+    }
+    .turn-glyph {
+      width: 30px;
+      flex-shrink: 0;
+      text-align: center;
+      font-size: 18px;
+      font-weight: 800;
+      color: #fff;
+    }
+    .turn-main { flex: 1; min-width: 0; }
+    .turn-title {
+      font-size: 13px;
+      font-weight: 800;
+      color: #fff;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .turn-sub {
+      font-size: 11px;
+      color: var(--muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .turn-dist {
+      flex-shrink: 0;
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--muted);
+    }
+
     /* Copied panel */
     .copied-title { font-size: 16px; font-weight: 800; color: #4ade80; margin-bottom: 10px; }
     .steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
@@ -442,6 +489,7 @@
       <div id="destCoords">-</div>
       <div id="chipRow"></div>
       <div id="routeFail" class="hidden"></div>
+      <div id="turnList"></div>
 
       <div class="sheet-actions">
         <button id="copyPrimary" type="button" disabled>Pilih tujuan dulu</button>
@@ -505,6 +553,7 @@
       var placeNameEl = document.getElementById('placeName')
       var chipRow = document.getElementById('chipRow')
       var routeFail = document.getElementById('routeFail')
+      var turnList = document.getElementById('turnList')
       var copyPrimary = document.getElementById('copyPrimary')
       var copyAgain = document.getElementById('copyAgain')
       var changeDest = document.getElementById('changeDest')
@@ -547,6 +596,7 @@
       var routeDur = null
       var routeMsg = ''
       var routeBounds = null
+      var routeSteps = null
       var searchBusy = false
       var toastTimer = null
       var copyTimer = null
@@ -803,7 +853,140 @@
         routeFail.textContent = routeMsg
         routeFail.classList.toggle('hidden', !routeMsg)
         updateChips()
+        renderTurnList()
         setTimeout(syncSheetHeight, 0)
+      }
+
+      // Mapping OSRM -> kode glyph, IDENTIK dengan mapTurn() di app-side.
+      // Kalau mapping jam berubah, fungsi ini wajib diubah juga.
+      function mapTurn(type, modifier, exit) {
+        if (type === 'arrive') return 'A'
+        if (type === 'depart') return 'D'
+        if (
+          type === 'rotary' ||
+          type === 'roundabout' ||
+          type === 'roundabout turn' ||
+          type === 'exit rotary' ||
+          type === 'exit roundabout'
+        ) {
+          if (exit === 1) return 'RB1'
+          if (exit === 2) return 'RB2'
+          if (exit === 3) return 'RB3'
+          if (exit === 4) return 'RB4'
+          return 'RB'
+        }
+        if (type === 'merge') return 'MG'
+        if (type === 'on ramp' || type === 'off ramp') {
+          return (modifier || '').indexOf('left') >= 0 ? 'RPL' : 'RPR'
+        }
+        if (type === 'fork') {
+          return (modifier || '').indexOf('left') >= 0 ? 'FL' : 'FR'
+        }
+        if (type === 'end of road' || type === 'continue') {
+          var m = modifier || ''
+          if (m.indexOf('left') >= 0) return 'KL'
+          if (m.indexOf('right') >= 0) return 'KR'
+          return 'S'
+        }
+        if (type === 'new name' || type === 'notification') return 'S'
+        var mod = modifier || ''
+        if (mod.indexOf('uturn') >= 0) return 'U'
+        if (mod.indexOf('sharp left') >= 0) return 'SHL'
+        if (mod.indexOf('sharp right') >= 0) return 'SHR'
+        if (mod.indexOf('slight left') >= 0) return 'SL'
+        if (mod.indexOf('slight right') >= 0) return 'SR'
+        if (mod.indexOf('left') >= 0) return 'L'
+        if (mod.indexOf('right') >= 0) return 'R'
+        return 'S'
+      }
+
+      function turnGlyph(code) {
+        if (code === 'L' || code === 'SHL') return '←'
+        if (code === 'R' || code === 'SHR') return '→'
+        if (code === 'SL' || code === 'FL') return '↖'
+        if (code === 'SR' || code === 'FR') return '↗'
+        if (code === 'U') return '↩'
+        if (code === 'KL') return '⇤'
+        if (code === 'KR') return '⇥'
+        if (code === 'MG' || code === 'RPL' || code === 'RPR') return '⤴'
+        if (code === 'RB' || code === 'RB1' || code === 'RB2' || code === 'RB3' || code === 'RB4') return '⟳'
+        if (code === 'A') return '◎'
+        if (code === 'D') return '●'
+        return '↑'
+      }
+
+      function turnTitle(code, exit) {
+        if (code === 'S') return 'Lurus'
+        if (code === 'L') return 'Belok kiri'
+        if (code === 'R') return 'Belok kanan'
+        if (code === 'SL') return 'Serong kiri'
+        if (code === 'SR') return 'Serong kanan'
+        if (code === 'SHL') return 'Belok tajam kiri'
+        if (code === 'SHR') return 'Belok tajam kanan'
+        if (code === 'U') return 'Putar balik'
+        if (code === 'FL') return 'Ikuti kiri (percabangan)'
+        if (code === 'FR') return 'Ikuti kanan (percabangan)'
+        if (code === 'KL') return 'Tetap di kiri'
+        if (code === 'KR') return 'Tetap di kanan'
+        if (code === 'MG') return 'Gabung jalur'
+        if (code === 'RPL') return 'Keluar ramp kiri'
+        if (code === 'RPR') return 'Keluar ramp kanan'
+        if (code === 'RB1' || code === 'RB2' || code === 'RB3' || code === 'RB4') {
+          return 'Bundaran, pintu ' + code.slice(2)
+        }
+        if (code === 'RB') return exit ? 'Bundaran, pintu ' + exit : 'Bundaran'
+        if (code === 'A') return 'Tiba di tujuan'
+        if (code === 'D') return 'Berangkat'
+        return 'Lurus'
+      }
+
+      function renderTurnList() {
+        turnList.innerHTML = ''
+        if (routeState !== 'ok' || !routeSteps || !routeSteps.length) return
+        // 12 step pertama non-depart, supaya QA glyph tanpa scroll panjang.
+        var shown = 0
+        var cum = 0
+        for (var i = 0; i < routeSteps.length && shown < 12; i++) {
+          var s = routeSteps[i]
+          var m = (s && s.maneuver) || {}
+          var type = m.type || 'turn'
+          var mod = m.modifier || ''
+          var exit = typeof m.exit === 'number' ? m.exit : null
+          var code = mapTurn(type, mod, exit)
+          if (code === 'D') {
+            cum += s.distance || 0
+            continue
+          }
+          var title = turnTitle(code, exit)
+          var name = s.name || ''
+          var sub =
+            (type + (mod ? ' · ' + mod : '') + (exit ? ' · pintu ' + exit : '')) +
+            (name ? ' — ' + name : '')
+          var row = document.createElement('div')
+          row.className = 'turn-row'
+          var g = document.createElement('div')
+          g.className = 'turn-glyph'
+          g.textContent = turnGlyph(code)
+          var main = document.createElement('div')
+          main.className = 'turn-main'
+          var t = document.createElement('div')
+          t.className = 'turn-title'
+          t.textContent = title
+          var su = document.createElement('div')
+          su.className = 'turn-sub'
+          su.textContent = sub
+          main.appendChild(t)
+          main.appendChild(su)
+          var d = document.createElement('div')
+          d.className = 'turn-dist'
+          d.textContent = km(cum)
+          row.appendChild(g)
+          row.appendChild(main)
+          row.appendChild(d)
+          turnList.appendChild(row)
+          shown++
+          cum += s.distance || 0
+        }
       }
 
       function updateAll() {
@@ -825,6 +1008,7 @@
           routeLayer = null
         }
         routeBounds = null
+        routeSteps = null
       }
 
       function scheduleRoute() {
@@ -882,7 +1066,7 @@
           dest.lng.toFixed(6) +
           ',' +
           dest.lat.toFixed(6) +
-          '?overview=full&geometries=geojson'
+          '?overview=full&steps=true&geometries=geojson'
 
         fetch(url)
           .then(function (res) { return res.json() })
@@ -915,6 +1099,10 @@
             routeState = 'ok'
             routeDist = route.distance
             routeDur = route.duration
+            routeSteps =
+              route.legs && route.legs[0] && route.legs[0].steps
+                ? route.legs[0].steps
+                : null
             routeMsg = ''
             renderRouteState()
           })

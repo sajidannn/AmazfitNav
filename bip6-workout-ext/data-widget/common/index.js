@@ -39,6 +39,8 @@ let stage = 'boot'
 let debugLines = []
 let mapRadius = 300
 let currentTurn = ''
+let rbExitAngle = 0
+let rbInside = false
 let lastBuzzStep = -1
 let offRoute = false
 let offRouteSince = 0
@@ -509,74 +511,207 @@ function drawProgress(progress) {
   }
 }
 
+function circlePts(cx, cy, r, steps, a0, a1) {
+  const pts = []
+  for (let i = 0; i <= steps; i++) {
+    const a = a0 + ((a1 - a0) * i) / steps
+    pts.push({ x: cx + r * Math.cos(a), y: cy + r * Math.sin(a) })
+  }
+  return pts
+}
+
+// Panah isi padat dengan notch ekor, angle 0 = atas, 90 = kanan.
+// Titik tengah dart ada di (cx, cy) supaya tidak nyundul elemen lain.
+function filledArrow(cx, cy, angleDeg, size, color, outerColor) {
+  const rad = (angleDeg * Math.PI) / 180
+  const dx = Math.sin(rad)
+  const dy = -Math.cos(rad)
+  const pvx = Math.cos(rad)
+  const pvy = Math.sin(rad)
+  const tip = { x: cx + dx * size * 0.6, y: cy + dy * size * 0.6 }
+  const base = { x: cx - dx * size * 0.45, y: cy - dy * size * 0.45 }
+  const left = { x: base.x - pvx * size * 0.42, y: base.y - pvy * size * 0.42 }
+  const right = { x: base.x + pvx * size * 0.42, y: base.y + pvy * size * 0.42 }
+  const notch = { x: base.x + dx * size * 0.16, y: base.y + dy * size * 0.16 }
+  function ex(p, f, oy) {
+    return { x: cx + (p.x - cx) * f, y: cy + (p.y - cy) * f + oy }
+  }
+  const oy = px(2)
+  if (outerColor) {
+    canvas.drawPoly({
+      data_array: [
+        ex(tip, 1.18, oy),
+        ex(left, 1.24, oy),
+        ex(notch, 1.0, oy),
+        ex(right, 1.24, oy),
+        ex(tip, 1.18, oy)
+      ],
+      color: outerColor
+    })
+  }
+  canvas.drawPoly({ data_array: [tip, left, notch, right, tip], color: color })
+}
+
+// Batang jalur dari bawah ke arah exitAngle (ala ikon GMaps), diklem ke
+// kotak aman supaya tidak menutupi teks.
+function drawLane(cx, cy, exitAngle, color, width, lenScale) {
+  const s = px(24)
+  const len = s * (lenScale || 1)
+  const rad = (exitAngle * Math.PI) / 180
+  const pts = [
+    { x: cx, y: cy + s * 0.85 },
+    { x: cx, y: cy + s * 0.25 },
+    { x: cx + Math.sin(rad) * len * 0.75, y: cy - Math.cos(rad) * len * 0.75 }
+  ]
+  canvas.setPaint({ color, line_width: width })
+  canvas.strokePoly({ data_array: pts, color })
+  return {
+    x: cx + Math.sin(rad) * len * 0.9,
+    y: cy - Math.cos(rad) * len * 0.9
+  }
+}
+
 function drawTurn(code, cx, cy) {
   if (!canvas || !code) return
   const s = px(24)
   canvas.setPaint({ color: 0xffffff, line_width: px(6) })
 
   if (code === 'A') {
+    canvas.drawCircle({ center_x: cx, center_y: cy + px(2), radius: px(14), color: 0x000000 })
     canvas.drawCircle({ center_x: cx, center_y: cy, radius: px(14), color: 0xf5b942 })
+    canvas.drawCircle({ center_x: cx - px(4), center_y: cy - px(4), radius: px(6), color: 0xffd97a })
     return
   }
 
   if (code === 'X') {
-    canvas.drawLine({ x1: cx - s, y1: cy - s, x2: cx + s, y2: cy + s })
-    canvas.drawLine({ x1: cx + s, y1: cy - s, x2: cx - s, y2: cy + s })
+    canvas.setPaint({ color: 0xffffff, line_width: px(7) })
+    canvas.strokePoly({ data_array: circlePts(cx, cy, px(17), 36, 0, Math.PI * 2), color: 0xffffff })
+    canvas.setPaint({ color: 0xff5a5f, line_width: px(6) })
+    canvas.drawLine({ x1: cx - px(12), y1: cy - px(12), x2: cx + px(12), y2: cy + px(12) })
+    canvas.drawLine({ x1: cx + px(12), y1: cy - px(12), x2: cx - px(12), y2: cy + px(12) })
     return
   }
 
+  // U-turn halus: batang masuk dari bawah, arc membulat, batang keluar + kepala.
   if (code === 'U') {
-    canvas.drawLine({ x1: cx - s, y1: cy + s, x2: cx - s, y2: cy - s })
-    canvas.drawLine({ x1: cx - s, y1: cy - s, x2: cx + s, y2: cy - s })
-    canvas.drawLine({ x1: cx + s, y1: cy - s, x2: cx + s, y2: cy })
-    canvas.drawLine({ x1: cx + s, y1: cy, x2: cx + s - px(14), y2: cy - px(14) })
-    canvas.drawLine({ x1: cx + s, y1: cy, x2: cx + s + px(14), y2: cy - px(14) })
+    const r = px(9)
+    const pts = [{ x: cx, y: cy + s }]
+    const left = true
+    const acx = left ? cx - r : cx + r
+    if (!left) {
+      // tidak dipakai sekarang: OSRM tidak membedakan arah U-turn, tapi branch
+      // dipertahankan agar mapping UL/UR tinggal diubah tanpa refactoring.
+    }
+    pts.push({ x: cx, y: cy - s + r })
+    for (let i = 0; i <= 12; i++) {
+      const a = Math.PI * 0.5 + (Math.PI * i) / 12
+      pts.push({ x: acx + r * Math.cos(a), y: cy - s + r + r * Math.sin(a) })
+    }
+    canvas.setPaint({ color: 0xffffff, line_width: px(6) })
+    canvas.strokePoly({ data_array: pts, color: 0xffffff })
+    filledArrow(cx - px(2) - r, cy + px(8), 180, px(15), 0xffffff, 0x000000)
     return
   }
 
   if (code === 'R' || code === 'SR' || code === 'SHR') {
-    canvas.drawLine({ x1: cx - s, y1: cy, x2: cx + s, y2: cy })
-    canvas.drawLine({ x1: cx + s, y1: cy, x2: cx + s - px(16), y2: cy - px(16) })
-    canvas.drawLine({ x1: cx + s, y1: cy, x2: cx + s - px(16), y2: cy + px(16) })
+    const ang = code === 'R' || code === 'SHR' ? 85 : 45
+    const tip = drawLane(cx, cy, ang, 0xffffff, px(6))
+    filledArrow(tip.x, tip.y, ang, px(16), 0xffffff, 0x000000)
     return
   }
 
   if (code === 'L' || code === 'SL' || code === 'SHL') {
-    canvas.drawLine({ x1: cx + s, y1: cy, x2: cx - s, y2: cy })
-    canvas.drawLine({ x1: cx - s, y1: cy, x2: cx - s + px(16), y2: cy - px(16) })
-    canvas.drawLine({ x1: cx - s, y1: cy, x2: cx - s + px(16), y2: cy + px(16) })
+    const ang = code === 'L' || code === 'SHL' ? 275 : 315
+    const tip = drawLane(cx, cy, ang, 0xffffff, px(6))
+    filledArrow(tip.x, tip.y, ang, px(16), 0xffffff, 0x000000)
+    return
+  }
+
+  // Fork: batang Y — satu jalur utama putih + satu ghost abu ke sisi lain.
+  if (code === 'FL' || code === 'FR') {
+    const right = code === 'FR'
+    drawLane(cx, cy, right ? 318 : 42, 0x94a3b8, px(4), 0.8)
+    const tip = drawLane(cx, cy, right ? 42 : 318, 0xffffff, px(6))
+    filledArrow(tip.x, tip.y, right ? 42 : 318, px(15), 0xffffff, 0x000000)
+    return
+  }
+
+  // Keep: jalur redup sejajar + panah menjauh ke sisi keep.
+  if (code === 'KL' || code === 'KR') {
+    const left = code === 'KL'
+    const gx = cx + (left ? px(8) : -px(8))
+    canvas.setPaint({ color: 0x94a3b8, line_width: px(4) })
+    canvas.drawLine({ x1: gx, y1: cy + s, x2: gx, y2: cy - s })
+    const tip = drawLane(cx, cy, left ? 340 : 20, 0xffffff, px(5))
+    filledArrow(tip.x, tip.y, left ? 340 : 20, px(14), 0xffffff, 0x000000)
+    return
+  }
+
+  // Merge: dua batang menyatu jadi satu panah ke atas.
+  if (code === 'MG') {
+    canvas.setPaint({ color: 0x94a3b8, line_width: px(4) })
+    canvas.strokePoly({
+      data_array: [
+        { x: cx - px(14), y: cy + s * 0.8 },
+        { x: cx - px(6), y: cy + s * 0.3 },
+        { x: cx, y: cy + s * 0.1 }
+      ],
+      color: 0x94a3b8
+    })
+    const tip = drawLane(cx, cy, 0, 0xffffff, px(6))
+    filledArrow(tip.x, tip.y, 0, px(16), 0xffffff, 0x000000)
+    return
+  }
+
+  // Ramp: garis redup lurus + panah melengkung keluar.
+  if (code === 'RPL' || code === 'RPR') {
+    const left = code === 'RPL'
+    const gx = cx + (left ? px(8) : -px(8))
+    canvas.setPaint({ color: 0x94a3b8, line_width: px(4) })
+    canvas.drawLine({ x1: gx, y1: cy + s, x2: gx, y2: cy - s })
+    const rr = px(16)
+    const acx = cx + (left ? -px(6) : px(6))
+    const pts = [{ x: acx, y: cy + s * 0.7 }]
+    const a0 = left ? Math.PI * 0.1 : Math.PI * 0.9
+    const a1 = left ? Math.PI * 1.35 : -Math.PI * 0.35
+    for (let i = 0; i <= 12; i++) {
+      const a = a0 + ((a1 - a0) * i) / 12
+      pts.push({ x: acx + rr * Math.cos(a), y: cy - px(2) + rr * Math.sin(a) })
+    }
+    canvas.strokePoly({ data_array: pts, color: 0xffffff })
+    filledArrow(cx + (left ? -px(12) : px(12)), cy - px(8), left ? 340 : 20, px(12), 0xffffff, 0x000000)
     return
   }
 
   if (code === 'RB' || code === 'RB1' || code === 'RB2' || code === 'RB3' || code === 'RB4') {
-    // Glyph roundabout: lingkaran + panah keluar. Nomor exit ditampilkan di label jalan, bukan di glyph.
+    // Glyph bundaran GMaps-style: busur searah jarum jam + ghost arc redup +
+    // kepala panah keluar di posisi sesuai arah exit (rbExitAngle dari step).
+    const r = px(16)
+    const ang = isFinite(rbExitAngle) ? Math.max(-170, Math.min(170, rbExitAngle)) : 0
+    const exitRad = (ang * Math.PI) / 180
+    const ex = cx + r * Math.sin(exitRad)
+    const ey = cy - r * Math.cos(exitRad)
+    // Busur putih dari bawah (titik masuk) searah jarum jam sampai posisi exit;
+    // kelanjutan lingkaran digambar redup sebagai ghost.
+    const arcEnd = Math.atan2(ey - cy, ex - cx)
+    let arcLen = arcEnd - Math.PI / 2
+    while (arcLen < 0) arcLen += Math.PI * 2
+    canvas.setPaint({ color: 0x5b6575, line_width: px(5) })
+    canvas.strokePoly({
+      data_array: circlePts(cx, cy, r, 36, Math.PI / 2 + arcLen, Math.PI / 2 + Math.PI * 2),
+      color: 0x5b6575
+    })
     canvas.setPaint({ color: 0xffffff, line_width: px(5) })
-    const r = px(18)
-    // Lingkaran parsial: gambar sebagai garis-garis kecil membentuk lingkaran terbuka di atas.
-    const steps = 24
-    const gapStart = -0.4 // radians, gap di atas
-    const gapEnd = 0.4
-    for (let i = 0; i < steps; i++) {
-      const a = (i / steps) * Math.PI * 2 - Math.PI / 2
-      const na = ((i + 1) / steps) * Math.PI * 2 - Math.PI / 2
-      if (a > gapStart && a < gapEnd + Math.PI * 2) continue
-      canvas.drawLine({
-        x1: cx + r * Math.cos(a),
-        y1: cy + r * Math.sin(a),
-        x2: cx + r * Math.cos(na),
-        y2: cy + r * Math.sin(na)
-      })
-    }
-    // Panah keluar ke atas.
-    canvas.drawLine({ x1: cx, y1: cy + r, x2: cx, y2: cy - r - px(10) })
-    canvas.drawLine({ x1: cx, y1: cy - r - px(10), x2: cx - px(10), y2: cy - r })
-    canvas.drawLine({ x1: cx, y1: cy - r - px(10), x2: cx + px(10), y2: cy - r })
+    canvas.strokePoly({
+      data_array: circlePts(cx, cy, r, Math.max(8, Math.round((arcLen / (Math.PI * 2)) * 48)), Math.PI / 2, Math.PI / 2 + arcLen),
+      color: 0xffffff
+    })
+    filledArrow(ex + Math.sin(exitRad) * px(4), ey - Math.cos(exitRad) * px(4), ang, px(13), 0xffffff, 0x000000)
     return
   }
 
-  canvas.drawLine({ x1: cx, y1: cy + s, x2: cx, y2: cy - s })
-  canvas.drawLine({ x1: cx, y1: cy - s, x2: cx - px(16), y2: cy - s + px(16) })
-  canvas.drawLine({ x1: cx, y1: cy - s, x2: cx + px(16), y2: cy - s + px(16) })
+  const straightTip = drawLane(cx, cy, 0, 0xffffff, px(6))
+  filledArrow(straightTip.x, straightTip.y, 0, px(16), 0xffffff, 0x000000)
 }
 
 function drawCockpitBars() {
@@ -1241,13 +1376,35 @@ function updateNext() {
   }
 
   currentTurn = next.turn
+  rbExitAngle = isFinite(next.rbDir) ? Math.max(-170, Math.min(170, next.rbDir)) : 0
+  // Fase 2: sudah masuk bundaran (progres >= entry) tapi belum sampai pintu
+  // keluar berpasangan -> teks jalan diganti petunjuk fase dalam-bundaran.
+  rbInside =
+    (next.turn === 'RB' ||
+      next.turn === 'RB1' ||
+      next.turn === 'RB2' ||
+      next.turn === 'RB3' ||
+      next.turn === 'RB4') &&
+    isFinite(next.at) &&
+    progress >= next.at &&
+    isFinite(next.rbExitAt) &&
+    progress < next.rbExitAt
   const distTo = Math.max(0, Math.round(next.at - progress))
   if (Date.now() > zoomOverrideUntil) {
     const targetRadius = chooseRadius(distTo)
     if (Math.abs(targetRadius - mapRadius) > 20) mapRadius = targetRadius
   }
 
-  const name = (next.name || '').slice(0, 28)
+  const exitNum =
+    currentTurn === 'RB1' || currentTurn === 'RB2' || currentTurn === 'RB3' || currentTurn === 'RB4'
+      ? currentTurn.slice(2)
+      : ''
+  let name = (next.name || '').slice(0, 28)
+  if (rbInside && exitNum) {
+    name = 'Di bundaran · keluar ' + exitNum
+  } else if (!rbInside && exitNum) {
+    name = (name ? name.slice(0, 20) + ' · ' : '') + 'Keluar ' + exitNum
+  }
   const rounded = roundTurnDistance(distTo)
   const distText =
     distTo < 20 ? 'Sekarang' : rounded >= 1000 ? (rounded / 1000).toFixed(1) + ' km' : rounded + ' m'
@@ -1262,7 +1419,14 @@ function updateNext() {
     next.turn !== 'D'
   ) {
     lastBuzzStep = nextIndex
-    vibrate()
+    if (rbInside) {
+      // Fase 2: tiga getar pendek vs satu getar normal (dideteksi pola 3x).
+      vibrate()
+      setTimeout(vibrate, 250)
+      setTimeout(vibrate, 500)
+    } else {
+      vibrate()
+    }
     dbg('buzz ' + distTo + 'm')
   }
 }
