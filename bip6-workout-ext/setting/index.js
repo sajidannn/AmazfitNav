@@ -12,6 +12,8 @@ const PRIMARY = '#3f51b5'
 const DANGER = '#b91c1c'
 const DANGER_BG = '#fef2f2'
 const CLEAR_BG = '#64748b'
+const FAV_KEY = 'routeFavorites'
+const FAV_MAX = 4
 
 function km(m) {
   if (!isFinite(m) || m < 0) return '-'
@@ -218,6 +220,103 @@ function clearStorage(store, key) {
     // ignore
   }
   store.setItem(key, '')
+}
+
+function readFavorites(store) {
+  let raw = null
+  try {
+    raw = JSON.parse(store.getItem(FAV_KEY) || 'null')
+  } catch (e) {
+    raw = null
+  }
+  if (!Array.isArray(raw)) return []
+  const out = []
+  for (let i = 0; i < raw.length && out.length < FAV_MAX; i++) {
+    const f = raw[i]
+    if (!f || typeof f !== 'object') continue
+    const title = String(f.title || '').trim().slice(0, 80)
+    const dest = String(f.dest || '').trim().slice(0, 500)
+    const origin = String(f.origin || '').trim().slice(0, 500)
+    const mode = f.mode === 'motor' ? 'motor' : 'bike'
+    if (!title || !dest) continue
+    out.push({ title, dest, origin, mode })
+  }
+  return out
+}
+
+function writeFavorites(store, list) {
+  try {
+    store.setItem(FAV_KEY, JSON.stringify(list.slice(0, FAV_MAX)))
+  } catch (e) {
+    // ignore
+  }
+}
+
+function favoriteRow(store, fav, i) {
+  const label = fav.title + (fav.mode === 'motor' ? ' · Motor' : ' · Sepeda')
+  const sub = fav.dest.slice(0, 80) + (fav.origin ? '  ←  ' + fav.origin.slice(0, 40) : '')
+  return View(
+    {
+      style: {
+        display: 'flex',
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: '8px',
+        padding: '8px 4px 8px 10px',
+        borderRadius: '10px',
+        backgroundColor: SOFT,
+        border: '1px solid ' + LINE
+      },
+      onClick: () => {
+        store.setItem('destText', fav.dest)
+        store.setItem('originText', fav.origin || '')
+        store.setItem('titleText', fav.title)
+        store.setItem('modeText', fav.mode)
+        store.setItem(
+          'destLabel',
+          fav.origin || fav.title
+            ? JSON.stringify({ for: fav.dest, name: fav.title })
+            : ''
+        )
+        store.setItem('routeStatus', 'Favorit dimuat · tekan Simpan rute.')
+        store.setItem('routeStatusKind', 'warn')
+      }
+    },
+    [
+      View({ style: { flex: 1, minWidth: 0 } }, [
+        Text(
+          { style: { fontSize: '13px', fontWeight: '800', color: INK } },
+          '★  ' + label.slice(0, 60)
+        ),
+        Text({ style: { fontSize: '11px', color: FAINT } }, sub.slice(0, 90))
+      ]),
+      View(
+        {
+          style: {
+            width: '44px',
+            height: '44px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            flexShrink: 0
+          },
+          onClick: () => {
+            const list = readFavorites(store)
+            list.splice(i, 1)
+            writeFavorites(store, list)
+            store.setItem('routeStatus', 'Favorit dihapus.')
+            store.setItem('routeStatusKind', 'idle')
+          }
+        },
+        [
+          Text(
+            { style: { fontSize: '16px', fontWeight: '800', color: DANGER } },
+            '🗑'
+          )
+        ]
+      )
+    ]
+  )
 }
 
 function card(children) {
@@ -564,6 +663,14 @@ AppSettingsPage({
     }
     const st = statusTheme(statusKind)
     const busy = statusKind === 'busy'
+
+    const favorites = readFavorites(store)
+    const favIsCurrent = favorites.some(
+      (f) =>
+        f.dest === destText.trim() &&
+        (f.origin || '') === originText.trim() &&
+        f.mode === modeText
+    )
 
     const destErrorMsg =
       statusKind === 'error' && statusText === 'Tujuan wajib diisi'
@@ -965,6 +1072,77 @@ AppSettingsPage({
             },
             'Saat berkendara, jam memakai posisi GPS-nya sendiri. Titik ini hanya untuk perkiraan jarak di pratinjau.'
           )
+        ].filter(Boolean)),
+
+        // Card Favorit
+        card([
+          sectionLabel('Favorit (' + favorites.length + '/' + FAV_MAX + ')'),
+
+          View(
+            {
+              style: {
+                width: '100%',
+                minHeight: '48px',
+                borderRadius: '14px',
+                border: '1.5px solid ' + (favIsCurrent || !destText.trim() ? LINE_STRONG : GOLD),
+                backgroundColor: favIsCurrent || !destText.trim() ? SOFT : '#fffbeb',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center'
+              },
+              onClick: () => {
+                const d = (store.getItem('destText') || destText || '').trim()
+                if (!d) return
+                if (readFavorites(store).length >= FAV_MAX) {
+                  store.setItem('routeStatus', 'Favorit penuh (' + FAV_MAX + '). Hapus satu dulu.')
+                  store.setItem('routeStatusKind', 'warn')
+                  return
+                }
+                const o = (store.getItem('originText') || originText || '').trim()
+                const t = (
+                  store.getItem('titleText') ||
+                  titleText ||
+                  d
+                ).trim().slice(0, 80) || d.slice(0, 80)
+                const m = (store.getItem('modeText') || modeText) === 'motor' ? 'motor' : 'bike'
+                const list = readFavorites(store).filter(
+                  (f) => !(f.dest === d && (f.origin || '') === o && f.mode === m)
+                )
+                list.unshift({ title: t, dest: d, origin: o, mode: m })
+                writeFavorites(store, list)
+                store.setItem('routeStatus', '★ Disimpan ke favorit.')
+                store.setItem('routeStatusKind', 'ok')
+              }
+            },
+            [
+              Text(
+                {
+                  style: {
+                    fontSize: '14px',
+                    fontWeight: '700',
+                    color: favIsCurrent || !destText.trim() ? FAINT : INK
+                  }
+                },
+                favIsCurrent ? '★ Sudah di favorit' : '★ Simpan rute ini ke favorit'
+              )
+            ]
+          ),
+
+          favorites.length
+            ? View(
+                {
+                  style: {
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '8px'
+                  }
+                },
+                favorites.map((f, i) => favoriteRow(store, f, i))
+              )
+            : Text(
+                { style: { fontSize: '12px', color: FAINT } },
+                'Belum ada favorit. Simpan rute yang sering dipakai supaya sekali ketuk.'
+              )
         ].filter(Boolean)),
 
         // Card Pratinjau

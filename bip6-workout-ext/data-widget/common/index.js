@@ -103,6 +103,26 @@ let lastDurChangeAt = 0
 let lastDurProbeAt = 0
 let durProbeInFlight = false
 let resumeGraceUntil = 0
+let sportProbeInFlight = false
+let sportSpeedRaw = -1
+let sportSpeedAt = 0
+let speedUnitMul = 1
+let speedUnitLocked = false
+let navActiveSec = 0
+let lastNavTickAt = 0
+let offRouteFixes = 0
+
+let fsApi = null
+try {
+  const fsm = require('@zos/fs')
+  if (fsm && typeof fsm.writeFileSync === 'function' && typeof fsm.readFileSync === 'function') {
+    fsApi = fsm
+  }
+} catch (e) {
+  fsApi = null
+}
+const PERSIST_ROUTE_FILE = 'bikenv-route.json'
+const PERSIST_MAP_FILE = 'bikenv-map.json'
 
 const TERMINAL = {
   done: 1,
@@ -126,6 +146,70 @@ function formatEta(remaining, totalS, distM) {
   if (sec < 30) return ''
   const d = new Date(Date.now() + sec * 1000)
   return 'ETA ' + two(d.getHours()) + ':' + two(d.getMinutes())
+}
+
+void formatEta
+
+function routeLabelText(remaining) {
+  const base = (remaining / 1000).toFixed(1) + ' km'
+  const kmh = displaySpeedKmh()
+  if (isFinite(kmh) && kmh > 0.4) return base + '  ' + kmh.toFixed(0) + ' km/h'
+  return base + '  - km/h'
+}
+
+function formatCountdown(sec) {
+  if (!isFinite(sec) || sec <= 0) return ''
+  const m = Math.floor(sec / 60)
+  const s = Math.round(sec % 60)
+  if (m >= 60) return Math.floor(m / 60) + ' j ' + (m % 60) + ' mnt'
+  if (m > 0) return m + ' mnt ' + (s < 10 ? '0' : '') + s + ' dtk'
+  return s + ' dtk'
+}
+
+// ETA live: kecepatan efektif = rata-rata aktual (maju / detik aktif), dengan
+// batas bawah kecepatan minimum supaya tidak meledak saat macet. Kalau data
+// belum cukup, pakai rata-rata OSRM seperti sebelumnya.
+// Kecepatan efektif untuk ETA: rata-rata aktual (maju / detik aktif), dengan
+// batas bawah supaya tidak meledak. Dipisah dari pemformat supaya dipakai
+// ulang oleh countdown belokan.
+function effectiveSpeed(progress, distM, totalS) {
+  const activeSpeed = navActiveSec > 20 && progress > 50 ? progress / navActiveSec : 0
+  const osrmAvg = totalS > 0 && distM > 0 ? distM / totalS : 0
+  if (activeSpeed > 0.8) return activeSpeed
+  if (osrmAvg > 0.8) return osrmAvg
+  return 2
+}
+
+function etaSeconds(remaining, progress, distM, totalS) {
+  if (!isFinite(remaining) || remaining < 20) return 0
+  const eff = effectiveSpeed(progress, distM, totalS)
+  if (!(eff > 0)) return 0
+  return remaining / eff
+}
+
+function etaText(remaining, progress, distM, totalS) {
+  const sec = etaSeconds(remaining, progress, distM, totalS)
+  if (sec < 30) return ''
+  const d = new Date(Date.now() + sec * 1000)
+  return 'ETA ' + two(d.getHours()) + ':' + two(d.getMinutes())
+}
+
+// Kecepatan untuk tampilan: prioritas getSportData, fallback gpsSpeed.
+// Nilai mentah dilalukan lewat pengunci unit (sekali per sesi).
+function displaySpeedKmh() {
+  const now = Date.now()
+  if (sportSpeedRaw > 0 && now - sportSpeedAt < 8000) {
+    return sportSpeedRaw * speedUnitMul * 3.6
+  }
+  if (gpsSpeed > 0) return gpsSpeed * 3.6
+  return -1
+}
+
+function lockSpeedUnit(raw) {
+  if (speedUnitLocked || !(raw > 0)) return
+  speedUnitLocked = true
+  // Heuristik sekali jalan: angka 5-80 kemungkinan km/h, sisanya m/s.
+  speedUnitMul = raw >= 5 && raw <= 80 ? 1 / 3.6 : 1
 }
 
 function roundTurnDistance(m) {
@@ -356,6 +440,137 @@ function fmtDur(sec) {
   return (h > 0 ? h + ':' : '') + two(m) + ':' + two(s)
 }
 
+function parseSportNumber(item, keys) {
+  if (!item) return -1
+  for (let i = 0; i < keys.length; i++) {
+    const v = Number(item[keys[i]])
+    if (isFinite(v) && v >= 0) return v
+  }
+  return -1
+}
+
+// Probe speed workout untuk tampilan label; berbagi throttle dengan probe
+// durasi supaya tidak membanjiri firmware.
+function probeSportSpeed() {
+  if (!getSportData || sportProbeInFlight || workoutPaused) return
+  sportProbeInFlight = true
+  try {
+    const ok = getSportData({ type: 'speed' }, (res) => {
+      sportProbeInFlight = false
+      if (!res || res.code !== 0) return
+      let items = null
+      try {
+        items = typeof res.data === 'string' ? JSON.parse(res.data) : res.data
+      } catch (e) {
+        return
+      }
+      if (!Array.isArray(items) || !items.length) return
+      const raw = parseSportNumber(items[0], ['speed', 'avg_speed', 'pace'])
+      if (raw < 0) return
+      lockSpeedUnit(raw)
+      sportSpeedRaw = raw
+      sportSpeedAt = Date.now()
+    })
+    if (!ok) sportProbeInFlight = false
+  } catch (e) {
+    sportProbeInFlight = false
+  }
+}
+
+function savePersisted(file, text) {
+  if (!fsApi || !text || text.length > 180000) return false
+  try {
+    fsApi.writeFileSync({ path: file, data: text, options: { encoding: 'utf8' } })
+    return true
+  } catch (e) {
+    return false
+  }
+}
+
+function loadPersisted(file, maxLen) {
+  if (!fsApi) return ''
+  try {
+    const out = fsApi.readFileSync({ path: file, options: { encoding: 'utf8' } })
+    if (typeof out !== 'string' || !out.length) return ''
+    if (maxLen && out.length > maxLen) return ''
+    return out
+  } catch (e) {
+    return ''
+  }
+}
+
+// Simpan rute terakhir: kunci + payload penuh (<=180 KB) supaya extension
+// bisa langsung lanjut tanpa fetch ulang saat dibuka kembali.
+function persistRoute(r) {
+  if (!r || !r.pts || r.pts.length < 2) return
+  try {
+    savePersisted(
+      PERSIST_ROUTE_FILE,
+      JSON.stringify({
+        configKey: r.configKey || '',
+        source: routeSource || 'gps',
+        savedAt: Date.now(),
+        route: r
+      })
+    )
+  } catch (e) {
+    // ignore
+  }
+}
+
+function persistMap(data, keyText) {
+  if (!data || (!data.l && !data.p)) return
+  try {
+    savePersisted(
+      PERSIST_MAP_FILE,
+      JSON.stringify({ key: keyText || mapKey, savedAt: Date.now(), data })
+    )
+  } catch (e) {
+    // ignore
+  }
+}
+
+function restorePersistedRoute() {
+  const raw = loadPersisted(PERSIST_ROUTE_FILE, 180000)
+  if (!raw) return false
+  let saved = null
+  try {
+    saved = JSON.parse(raw)
+  } catch (e) {
+    return false
+  }
+  const r = saved && saved.route
+  if (!r || !Array.isArray(r.pts) || r.pts.length < 2 || !Array.isArray(r.steps)) return false
+  try {
+    prepareRoute(r)
+  } catch (e) {
+    return false
+  }
+  route = r
+  routeSource = saved.source === 'preview' ? 'preview' : 'gps'
+  route.configKey = r.configKey || saved.configKey || ''
+  return true
+}
+
+function restorePersistedMap(routeKey) {
+  const raw = loadPersisted(PERSIST_MAP_FILE, 180000)
+  if (!raw || !routeKey) return false
+  let saved = null
+  try {
+    saved = JSON.parse(raw)
+  } catch (e) {
+    return false
+  }
+  if (!saved || saved.key !== routeKey || !saved.data) return false
+  try {
+    prepareMap(saved.data)
+  } catch (e) {
+    return false
+  }
+  mapKey = saved.key
+  return true
+}
+
 function setWorkoutPaused(next) {
   if (next === workoutPaused) return
   workoutPaused = next
@@ -539,6 +754,17 @@ function onGeoChange() {
         requestRoute(userLat, userLon, false, false)
       }
       probeWorkoutPause()
+      probeSportSpeed()
+      // Akumulator detik aktif: hanya maju saat workout jalan dan progres maju.
+      // Dipakai untuk kecepatan aktual ETA, bukan estimasi OSRM.
+      if (!workoutPaused) {
+        const nowTick = Date.now()
+        if (lastNavTickAt > 0 && route) {
+          const dt = (nowTick - lastNavTickAt) / 1000
+          if (dt > 0 && dt < 30 && gpsSpeed > 0.8) navActiveSec += dt
+        }
+        lastNavTickAt = nowTick
+      }
       if (route && !workoutPaused) {
         updateNext()
         if (!paused) redraw()
@@ -1228,6 +1454,7 @@ function requestMap(r) {
         mapAnchorLat = userLat
         mapAnchorLon = userLon
       }
+      persistMap(data, mapKey)
       dbg('map ' + mapFeatureCount + 'f')
       setStatus('Peta siap', 2000)
       redraw()
@@ -1451,10 +1678,10 @@ function updateNext() {
   checkOffRoute(near)
   updateHeadingUi()
 
-  const eta = formatEta(remaining, route.totalS, route.distM)
+  const eta = etaText(remaining, progress, route.distM, route.totalS)
   setText(
     routeLabel,
-    (remaining / 1000).toFixed(1) + ' km' + (eta ? '  |  ' + eta : '')
+    routeLabelText(remaining) + (eta ? '  |  ' + eta : '')
   )
 
   if (offRoute) {
@@ -1526,8 +1753,16 @@ function updateNext() {
     name = (name ? name.slice(0, 20) + ' · ' : '') + 'Keluar ' + exitNum
   }
   const rounded = roundTurnDistance(distTo)
-  const distText =
+  let distText =
     distTo < 20 ? 'Sekarang' : rounded >= 1000 ? (rounded / 1000).toFixed(1) + ' km' : rounded + ' m'
+  // Countdown belokan dekat: jarak belokan dibagi kecepatan efektif yang
+  // sama dengan ETA. Hanya <=300 m dan estimasi 5-600 detik.
+  if (distTo >= 20 && distTo <= 300) {
+    const eff = effectiveSpeed(progress, route.distM, route.totalS)
+    const turnSec = eff > 0 ? distTo / eff : 0
+    const cd = turnSec >= 5 && turnSec < 600 ? formatCountdown(turnSec) : ''
+    if (cd) distText = distText + ' · ' + cd
+  }
   setText(nextLabel, distText)
   setText(streetLabel, name)
 
@@ -1556,23 +1791,28 @@ function checkOffRoute(near) {
   // Workout dijeda: jangan hitung ulang. Grace period setelah resume.
   if (workoutPaused) {
     offRouteSince = 0
+    offRouteFixes = 0
     return
   }
   const now = Date.now()
   if (now < resumeGraceUntil) {
     offRouteSince = 0
+    offRouteFixes = 0
     return
   }
   // Posisi diam/basi bukan alasan reroute: tunggu gerak yang nyata.
   if (!(gpsSpeed > 2.5)) {
     offRouteSince = 0
+    offRouteFixes = 0
     return
   }
 
   const threshold = 45
+  const rejoin = rejoinCheck(near.dist)
 
   if (near.dist <= threshold) {
     offRouteSince = 0
+    offRouteFixes = 0
     if (offRoute) {
       offRoute = false
       dbg('back on route')
@@ -1582,6 +1822,18 @@ function checkOffRoute(near) {
 
   if (!offRouteSince) {
     offRouteSince = now
+    offRouteFixes = 1
+    return
+  }
+
+  offRouteFixes += 1
+  // Konfirmasi 2 fix + jeda minimum: satu fix meleset tidak boleh memicu.
+  if (offRouteFixes < 2 || now - offRouteSince < 4000) return
+
+  // Rejoin: arah gerak menuju rute dan ETA bergabung <60 dtk -> beri
+  // kesempatan bergabung, tapi tetap hitung ulang kalau sudah >20 dtk.
+  if (rejoin && rejoinEta < 60 && now - offRouteSince <= 20000) {
+    setStatus('Kembali ke rute...', 0)
     return
   }
 
@@ -1594,6 +1846,24 @@ function checkOffRoute(near) {
   setText(nextLabel, 'Off route')
   setText(streetLabel, 'menghitung ulang...')
   requestRoute(userLat, userLon, true, false)
+}
+
+let rejoinPrevDist = -1
+let rejoinEta = Infinity
+
+// Apakah pergerakan mengarah kembali ke rute? Jarak menyusut + arah GPS
+// searah bearing rute = kemungkinan rejoin, bukan butuh hitung ulang.
+function rejoinCheck(distNow) {
+  const prev = rejoinPrevDist
+  rejoinPrevDist = distNow
+  rejoinEta = Infinity
+  if (!isFinite(prev) || !isFinite(distNow)) return false
+  if (!(distNow < prev - 3)) return false
+  if (gpsCourse === null) return false
+  if (!(Math.abs(angleDiff(gpsCourse, currentBearing)) < 60)) return false
+  const margin = Math.max(0, distNow - 45)
+  rejoinEta = gpsSpeed > 1 ? margin / gpsSpeed : Infinity
+  return rejoinEta < 120
 }
 
 function clearPreviewTimer() {
@@ -1667,6 +1937,7 @@ function requestRoute(lat, lon, force, preview) {
       route = r
       routeSource = r.preview ? 'preview' : 'gps'
       route.configKey = r.configKey || ''
+      persistRoute(r)
       lastBuzzStep = -1
       lastSegIndex = 0
       needGlobalMatch = true
@@ -1802,10 +2073,20 @@ function setupMessaging(logger) {
           return requestDest()
         })
         .then(() => {
-          if (userLat !== null) {
-            requestRoute(userLat, userLon, true, false)
+          // Kalau rute hasil restore ternyata basi, minta rute segar.
+          const restoredStale =
+            route && latestConfigKey && route.configKey && route.configKey !== latestConfigKey
+          if (restoredStale) {
+            dbg('restored stale, refetch')
+            if (userLat !== null) {
+              requestRoute(userLat, userLon, true, false)
+            } else {
+              schedulePreview()
+            }
+          } else if (userLat !== null) {
+            if (!route) requestRoute(userLat, userLon, true, false)
           } else {
-            schedulePreview()
+            if (!route) schedulePreview()
           }
         })
         .catch((e) => {
@@ -1940,6 +2221,30 @@ DataWidget({
 
     startGps(logger)
     startCompass(logger)
+    // Restore offline: rute + peta tersimpan dipakai langsung bila configKey
+    // masih cocok; kalau tidak cocok, alur normal akan menimpa.
+    try {
+      if (restorePersistedRoute()) {
+        const key = mapKeyFor(route.pts)
+        if (restorePersistedMap(key)) {
+          dbg('restored route+map')
+          setStatus('Rute dipulihkan', 2000)
+        } else {
+          dbg('restored route')
+        }
+        lastBuzzStep = -1
+        lastSegIndex = 0
+        needGlobalMatch = true
+        offRoute = false
+        offRouteSince = 0
+        arrived = false
+        routeBehind = false
+        behindSince = 0
+        setWarn('')
+      }
+    } catch (e) {
+      console.log(TAG, 'restore failed', e && e.message)
+    }
     setupMessaging(logger)
 
     console.log(TAG, 'build done')
@@ -1984,6 +2289,9 @@ DataWidget({
   onPause() {
     console.log(TAG, 'onPause')
     paused = true
+    // Simpan snapshot sesi agar tutup/buka extension tidak fetch ulang.
+    if (route) persistRoute(route)
+    if (mapData) persistMap(mapData, mapKey)
     stopCompass()
   },
 

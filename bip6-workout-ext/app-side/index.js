@@ -11,7 +11,7 @@ const ROUTE_BASE = {
   motor: 'https://routing.openstreetmap.de/routed-car/route/v1/driving'
 }
 const TILE_BASE = 'https://tiles.openfreemap.org/planet/latest'
-const UA = 'BikeNavEXT/1.15.0 (personal Zepp OS project)'
+const UA = 'BikeNavEXT/1.16.0 (personal Zepp OS project)'
 const MAP_TTL = 10 * 60 * 1000
 const MAP_MAX_TILES = 12
 const MAP_CORRIDOR_M = 400
