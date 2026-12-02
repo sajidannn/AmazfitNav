@@ -85,6 +85,8 @@ Bip 6 memakai GPS **single-band**. Untuk fix yang cepat:
   toggle lokasi HP sebagai titik awal, serta mode "Lihat rute"
 - Isi clipboard membawa nama tempat, jadi jam menampilkan nama tujuan (bukan koordinat mentah)
 - Map-matching per segmen, progress, sisa jarak
+- Navigasi ikut jeda saat workout di-pause (deteksi dari durasi sistem),
+  badge **JEDA**, dan grace period 9 detik setelah resume
 - Panah belokan, nama jalan, getar 100 m sebelum belokan
 - Deteksi off-route + reroute otomatis
 - Mode kompas **HDG / TRK / N** (heading-up, track-up, north-up)

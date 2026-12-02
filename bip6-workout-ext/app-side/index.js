@@ -11,7 +11,7 @@ const ROUTE_BASE = {
   motor: 'https://routing.openstreetmap.de/routed-car/route/v1/driving'
 }
 const TILE_BASE = 'https://tiles.openfreemap.org/planet/latest'
-const UA = 'BikeNavEXT/1.14.0 (personal Zepp OS project)'
+const UA = 'BikeNavEXT/1.15.0 (personal Zepp OS project)'
 const MAP_TTL = 10 * 60 * 1000
 const MAP_MAX_TILES = 12
 const MAP_CORRIDOR_M = 400
@@ -1121,6 +1121,15 @@ async function computeRoute(originLat, originLon, dest) {
       steps.push(step)
     }
     cumOsrm += s.distance || 0
+  }
+
+  // Jaga monotonik: proyeksi ke polyline bisa mundur beberapa meter,
+  // padahal pemilihan step di jam mengasumsikan urutan menaik.
+  let lastAt = -1
+  for (let i = 0; i < steps.length; i++) {
+    if (!isFinite(steps[i].at)) steps[i].at = lastAt >= 0 ? lastAt : 0
+    if (steps[i].at < lastAt) steps[i].at = lastAt
+    lastAt = steps[i].at
   }
 
   const result = {

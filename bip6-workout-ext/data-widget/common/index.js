@@ -6,6 +6,14 @@ import { Geolocation, Vibrator, VIBRATOR_SCENE_SHORT_STRONG, Compass, checkSenso
 import { LocalStorage } from '@zos/storage'
 import { MessageBuilder } from '../../shared/message'
 
+let getSportData = null
+try {
+  const access = require('@zos/app-access')
+  if (access && typeof access.getSportData === 'function') getSportData = access.getSportData
+} catch (e) {
+  getSportData = null
+}
+
 const TAG = 'bikenav-ext'
 const W = px(390)
 const H = px(450)
@@ -89,6 +97,12 @@ let mapLineClasses = { 1: [], 2: [], 3: [] }
 let mapFeatureCount = 0
 let mapAnchorLat = null
 let mapAnchorLon = null
+let workoutPaused = false
+let lastDurSample = -1
+let lastDurChangeAt = 0
+let lastDurProbeAt = 0
+let durProbeInFlight = false
+let resumeGraceUntil = 0
 
 const TERMINAL = {
   done: 1,
@@ -275,6 +289,94 @@ function setWarn(text) {
   redrawThrottled()
 }
 
+function parseDurationSec(raw) {
+  if (typeof raw === 'number' && isFinite(raw)) {
+    return raw > 100000 ? Math.floor(raw / 1000) : Math.floor(raw)
+  }
+  if (typeof raw !== 'string') return -1
+  const s = raw.trim()
+  if (!s) return -1
+  if (/^-?\d+(\.\d+)?$/.test(s)) {
+    const n = Number(s)
+    return n > 100000 ? Math.floor(n / 1000) : Math.floor(n)
+  }
+  const parts = s.split(':').map((p) => Number(p))
+  if (parts.some((p) => !isFinite(p))) return -1
+  if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2]
+  if (parts.length === 2) return parts[0] * 60 + parts[1]
+  return -1
+}
+
+// Deteksi pause workout dari durasi net sistem: aktif selalu naik walau diam,
+// pause membeku. Dipicu dari GPS (bukan timer) supaya tetap jalan saat layar mati.
+function probeWorkoutPause() {
+  if (!getSportData || durProbeInFlight) return
+  const now = Date.now()
+  if (now - lastDurProbeAt < 3000) return
+  lastDurProbeAt = now
+  durProbeInFlight = true
+  try {
+    const ok = getSportData({ type: 'duration' }, (res) => {
+      durProbeInFlight = false
+      if (!res || res.code !== 0) return
+      let items = null
+      try {
+        items = typeof res.data === 'string' ? JSON.parse(res.data) : res.data
+      } catch (e) {
+        return
+      }
+      if (!Array.isArray(items) || !items.length) return
+      const sec = parseDurationSec(items[0] && items[0].duration)
+      if (sec < 0) return
+      const at = Date.now()
+      if (lastDurSample < 0) {
+        lastDurSample = sec
+        lastDurChangeAt = at
+        return
+      }
+      if (sec > lastDurSample) {
+        lastDurSample = sec
+        lastDurChangeAt = at
+        if (workoutPaused) setWorkoutPaused(false)
+      } else if (sec === lastDurSample && !workoutPaused && at - lastDurChangeAt > 8000) {
+        setWorkoutPaused(true)
+      }
+    })
+    if (!ok) durProbeInFlight = false
+  } catch (e) {
+    durProbeInFlight = false
+  }
+}
+
+function fmtDur(sec) {
+  if (!isFinite(sec) || sec < 0) return '-'
+  const h = Math.floor(sec / 3600)
+  const m = Math.floor((sec % 3600) / 60)
+  const s = sec % 60
+  return (h > 0 ? h + ':' : '') + two(m) + ':' + two(s)
+}
+
+function setWorkoutPaused(next) {
+  if (next === workoutPaused) return
+  workoutPaused = next
+  if (next) {
+    offRouteSince = 0
+    behindSince = 0
+    routeBehind = false
+    setWarn('')
+    setStatus('Workout dijeda - navigasi berhenti', 0)
+    dbg('workout pause @' + fmtDur(lastDurSample))
+  } else {
+    needGlobalMatch = true
+    offRouteSince = 0
+    behindSince = 0
+    resumeGraceUntil = Date.now() + 9000
+    setStatus('', 0)
+    dbg('workout resume @' + fmtDur(lastDurSample))
+  }
+  redrawThrottled()
+}
+
 function updateHeadingUi() {
   const heading = activeHeading()
 
@@ -436,7 +538,8 @@ function onGeoChange() {
       if (!route || routeSource === 'preview') {
         requestRoute(userLat, userLon, false, false)
       }
-      if (route) {
+      probeWorkoutPause()
+      if (route && !workoutPaused) {
         updateNext()
         if (!paused) redraw()
       }
@@ -834,7 +937,24 @@ function drawScaleBar() {
 }
 
 function drawWarn() {
-  if (!canvas || !warnText) return
+  if (!canvas) return
+  if (workoutPaused) {
+    const w = px(120)
+    const x = W / 2 - w / 2
+    const y = px(330)
+    canvas.drawRect({ x1: x, y1: y, x2: x + w, y2: y + px(22), color: 0x1f2937 })
+    const label = 'JEDA'
+    const tx = Math.max(x + px(8), W / 2 - label.length * px(3.6))
+    canvas.drawText({
+      x: tx,
+      y: y + px(4),
+      text: label,
+      text_size: px(13),
+      color: 0xf5b942
+    })
+    return
+  }
+  if (!warnText) return
   const w = px(260)
   const x = W / 2 - w / 2
   const y = px(330)
@@ -1433,8 +1553,22 @@ function updateNext() {
 
 function checkOffRoute(near) {
   if (!route || routeSource === 'preview' || routePending || arrived) return
-
+  // Workout dijeda: jangan hitung ulang. Grace period setelah resume.
+  if (workoutPaused) {
+    offRouteSince = 0
+    return
+  }
   const now = Date.now()
+  if (now < resumeGraceUntil) {
+    offRouteSince = 0
+    return
+  }
+  // Posisi diam/basi bukan alasan reroute: tunggu gerak yang nyata.
+  if (!(gpsSpeed > 2.5)) {
+    offRouteSince = 0
+    return
+  }
+
   const threshold = 45
 
   if (near.dist <= threshold) {
@@ -1495,6 +1629,9 @@ function requestDest() {
 
 function requestRoute(lat, lon, force, preview) {
   if (!messageBuilder || routePending) return
+  // Pengaman: jalur normal sudah diblokir saat pause; ini menutup jalur retry
+  // manual dan watchdog agar tidak salah kirim reroute GPS saat dijeda.
+  if (workoutPaused && !preview) return
 
   const now = Date.now()
   if (!force && now - lastRouteAttempt < 15000) return

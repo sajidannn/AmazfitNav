@@ -6,8 +6,8 @@
     "appType": "app",
     "extType": "workout",
     "version": {
-      "code": 24,
-      "name": "1.14.0"
+      "code": 25,
+      "name": "1.15.0"
     },
     "icon": "icon.png",
     "vender": "local",
