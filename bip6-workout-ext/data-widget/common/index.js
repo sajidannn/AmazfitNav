@@ -97,6 +97,7 @@ let mapLineClasses = { 1: [], 2: [], 3: [] }
 let mapFeatureCount = 0
 let mapAnchorLat = null
 let mapAnchorLon = null
+let lastMapAttemptAt = 0
 let workoutPaused = false
 let lastDurSample = -1
 let lastDurChangeAt = 0
@@ -523,7 +524,13 @@ function persistMap(data, keyText) {
   try {
     savePersisted(
       PERSIST_MAP_FILE,
-      JSON.stringify({ key: keyText || mapKey, savedAt: Date.now(), data })
+      JSON.stringify({
+        key: keyText || mapKey,
+        anchorLat: mapAnchorLat,
+        anchorLon: mapAnchorLon,
+        savedAt: Date.now(),
+        data
+      })
     )
   } catch (e) {
     // ignore
@@ -568,6 +575,21 @@ function restorePersistedMap(routeKey) {
     return false
   }
   mapKey = saved.key
+  if (
+    typeof saved.anchorLat === 'number' &&
+    isFinite(saved.anchorLat) &&
+    typeof saved.anchorLon === 'number' &&
+    isFinite(saved.anchorLon)
+  ) {
+    mapAnchorLat = saved.anchorLat
+    mapAnchorLon = saved.anchorLon
+  } else {
+    // File lama belum menyimpan anchor: tampilkan dulu, lalu minta peta baru
+    // lewat mapKey kosong supaya recenter berikutnya bekerja.
+    mapAnchorLat = null
+    mapAnchorLon = null
+    mapKey = ''
+  }
   return true
 }
 
@@ -1213,7 +1235,9 @@ function drawZoomButtons() {
 
 function zoomBy(factor) {
   zoomOverrideUntil = Date.now() + 30000
-  mapRadius = Math.max(80, Math.min(1500, mapRadius * factor))
+  // Detail peta disimpan sampai 1200 m dari rider (sudut layar saat rotasi
+  // butuh ~1.2x radius); batasi zoom-out agar tepi peta tidak kosong.
+  mapRadius = Math.max(80, Math.min(900, mapRadius * factor))
   dbg('zoom ' + Math.round(mapRadius) + 'm')
   redraw()
 }
@@ -1392,16 +1416,17 @@ function prepareMap(data) {
   mapData = data
 }
 
-function requestMap(r) {
+function requestMap(r, silent, force) {
   if (!messageBuilder || mapPending || !r || !r.pts || r.pts.length < 2) return
 
   const key = mapKeyFor(r.pts)
-  if (mapKey === key && mapData) return
+  if (!force && mapKey === key && mapData) return
 
   mapPending = true
+  lastMapAttemptAt = Date.now()
   const token = ++mapToken
   dbg('map req')
-  setStatus('Memuat peta...', 0)
+  if (!silent) setStatus('Memuat peta...', 0)
 
   if (mapWatchdog) {
     clearTimeout(mapWatchdog)
@@ -1418,10 +1443,12 @@ function requestMap(r) {
 
   // Kirim posisi rider saat ini sebagai anchor agar tile dipusatkan di sekitar rider,
   // bukan bbox seluruh rute.
+  const reqLat = userLat
+  const reqLon = userLon
   const params = { key, pts: r.pts }
-  if (userLat !== null && userLon !== null) {
-    params.lat = userLat
-    params.lon = userLon
+  if (reqLat !== null && reqLon !== null) {
+    params.lat = reqLat
+    params.lon = reqLon
   }
 
   messageBuilder
@@ -1450,13 +1477,15 @@ function requestMap(r) {
       }
       prepareMap(data)
       mapKey = data.key || key
-      if (userLat !== null && userLon !== null) {
-        mapAnchorLat = userLat
-        mapAnchorLon = userLon
+      // Anchor mengikuti posisi saat request, bukan posisi sekarang. Kalau
+      // rider sudah bergerak, data peta ini memang dipusatkan di titik lama.
+      if (reqLat !== null && reqLon !== null) {
+        mapAnchorLat = reqLat
+        mapAnchorLon = reqLon
       }
       persistMap(data, mapKey)
       dbg('map ' + mapFeatureCount + 'f')
-      setStatus('Peta siap', 2000)
+      if (!silent) setStatus('Peta siap', 2000)
       redraw()
     })
     .catch(() => {
@@ -1515,10 +1544,14 @@ function drawMapBackground(proj) {
   const styles = {
     1: { color: 0x6b7280, width: px(6) },
     2: { color: 0x4b5563, width: px(4) },
-    3: { color: 0x374151, width: px(3) }
+    3: { color: 0x3f4a5a, width: px(3) }
   }
 
-  for (let c = 1; c <= 3; c++) {
+  // Jalan lokal digambar paling bawah supaya jalan besar tetap menonjol.
+  // Saat zoom-out, jalan lokal disembunyikan: peta lebih bersih dan ringan.
+  const order = mapRadius <= 720 ? [3, 2, 1] : [2, 1]
+  for (let oi = 0; oi < order.length; oi++) {
+    const c = order[oi]
     const list = mapLineClasses[c]
     if (!list || !list.length) continue
     canvas.setPaint({ color: styles[c].color, line_width: styles[c].width })
@@ -1665,13 +1698,14 @@ function updateNext() {
   const progress = near.along
   const remaining = Math.max(0, (route.distM || route.totalM || 0) - progress)
 
-  // Tile incremental: kalau rider sudah >800 m dari anchor terakhir, muat peta baru.
+  // Tile incremental: kalau rider sudah >500 m dari anchor terakhir, muat peta
+  // baru. Detail jalan lokal hanya disimpan 800 m dari anchor, jadi recenter
+  // lebih rapat supaya jalan di bawah rider tidak pernah hilang.
   if (mapData && !mapPending && mapAnchorLat !== null && mapAnchorLon !== null) {
     const distFromAnchor = haversine(mapAnchorLat, mapAnchorLon, userLat, userLon)
-    if (distFromAnchor > 800) {
+    if (distFromAnchor > 500 && Date.now() - lastMapAttemptAt > 20000) {
       dbg('map recenter ' + Math.round(distFromAnchor) + 'm')
-      mapKey = '' // paksa request peta baru dengan anchor sekarang
-      requestMap(route)
+      requestMap(route, true, true)
     }
   }
 
@@ -2088,6 +2122,9 @@ function setupMessaging(logger) {
           } else {
             if (!route) schedulePreview()
           }
+          // Rute hasil restore boleh tampil dulu, tapi peta yang tidak punya
+          // anchor (atau belum ada) harus segera diminta ulang.
+          if (route && !routePending && (!mapData || !mapKey)) requestMap(route)
         })
         .catch((e) => {
           setStage('side-fail')

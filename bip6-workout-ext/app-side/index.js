@@ -11,11 +11,16 @@ const ROUTE_BASE = {
   motor: 'https://routing.openstreetmap.de/routed-car/route/v1/driving'
 }
 const TILE_BASE = 'https://tiles.openfreemap.org/planet/latest'
-const UA = 'BikeNavEXT/1.16.0 (personal Zepp OS project)'
+const UA = 'BikeNavEXT/1.16.1 (personal Zepp OS project)'
 const MAP_TTL = 10 * 60 * 1000
 const MAP_MAX_TILES = 12
-const MAP_CORRIDOR_M = 400
 const MAP_VIEW_RADIUS_M = 2000
+// Fitur peta tidak lagi hanya koridor rute. Saat rider keluar jalur, jalan di
+// sekitar posisi asli harus tetap terlihat. Radius dibuat berlapis supaya
+// payload tetap ringan: jalan besar paling luas, jalan lokal lebih dekat.
+const MAP_DETAIL_RADIUS_M = 1200
+const MAP_LOCAL_RADIUS_M = 800
+const MAP_SERVICE_RADIUS_M = 300
 
 let geocodeCache = new Map()
 let lastNominatimAt = 0
@@ -187,6 +192,14 @@ function haversine(a, b) {
   return 2 * R * Math.atan2(Math.sqrt(x), Math.sqrt(1 - x))
 }
 
+// Jarak cepat untuk filter fitur per titik (tanpa alokasi array).
+function distM(lat1, lon1, lat2, lon2) {
+  const dLat = (lat1 - lat2) * 111320
+  const dLon =
+    (lon1 - lon2) * 111320 * Math.cos(((lat1 + lat2) * 0.5 * Math.PI) / 180)
+  return Math.sqrt(dLat * dLat + dLon * dLon)
+}
+
 function bearingBetween(a, b) {
   const dLon = ((b[1] - a[1]) * Math.PI) / 180
   const y = Math.sin(dLon) * Math.cos((b[0] * Math.PI) / 180)
@@ -323,40 +336,6 @@ async function fetchTile(z, x, y) {
   return bytes
 }
 
-// Bounding-box rute per-build disimpan di _routeBB agar cek cepat sebelum
-// scan semua segmen (O(N) per titik fitur).
-function distToPolyline(lat, lon, pts) {
-  const bb = distToPolyline._bb
-  if (bb) {
-    const pad = 0.01
-    const lat0 = (bb[0] + bb[2]) / 2
-    const lonPad = pad / Math.max(0.2, Math.cos((lat0 * Math.PI) / 180))
-    if (lat < bb[0] - pad || lat > bb[2] + pad || lon < bb[1] - lonPad || lon > bb[3] + lonPad) {
-      return Infinity
-    }
-  }
-  let best = Infinity
-  for (let i = 1; i < pts.length; i++) {
-    const a = pts[i - 1]
-    const b = pts[i]
-    const lat0 = (a[0] + b[0]) / 2
-    const mx = 111320 * Math.cos((lat0 * Math.PI) / 180)
-    const my = 111320
-    const bx = (b[1] - a[1]) * mx
-    const by = (b[0] - a[0]) * my
-    const px = (lon - a[1]) * mx
-    const py = (lat - a[0]) * my
-    const l2 = bx * bx + by * by
-    let t = l2 ? (px * bx + py * by) / l2 : 0
-    t = Math.max(0, Math.min(1, t))
-    const dx = px - t * bx
-    const dy = py - t * by
-    const d = Math.sqrt(dx * dx + dy * dy)
-    if (d < best) best = d
-  }
-  return best
-}
-
 function routeBox(pts, padM) {
   let minLat = 90
   let minLon = 180
@@ -465,28 +444,16 @@ async function buildMapData(pts, key, anchorLat, anchorLon) {
   const z = zoomForView(MAP_VIEW_RADIUS_M)
   // Bounding-box clip: lingkaran pandangan rider + sedikit toleransi.
   const bb = routeBox([anchor], MAP_VIEW_RADIUS_M * 1.15)
-  // Bounding-box koridor rute untuk near-check fitur.
-  const routeBB = routeBox(pts, MAP_CORRIDOR_M)
-  distToPolyline._bb = routeBB
+  // Selalu pakai tile di sekitar rider. Dulu tile difilter berdasarkan jarak ke
+  // rute; saat rider sengaja keluar jalur, area di sekitar posisi asli jadi
+  // berlubang dan jalan yang benar-benar ada tidak ikut terkirim.
   const tilesAll = tileListAround(anchor[0], anchor[1], z, MAP_VIEW_RADIUS_M)
-  const tiles = []
-  const n = Math.pow(2, z)
-  for (let i = 0; i < tilesAll.length; i++) {
-    const tx = tilesAll[i][0]
-    const ty = tilesAll[i][1]
-    const lonC = ((tx + 0.5) / n) * 360 - 180
-    const latC = (Math.atan(Math.sinh(Math.PI * (1 - (2 * (ty + 0.5)) / n))) * 180) / Math.PI
-    if (latC < bb[0] || latC > bb[2] || lonC < bb[1] || lonC > bb[3]) continue
-    // Tile terdekat ke rute: cek jarak pusat tile ke polyline (maks radius view + koridor).
-    if (distToPolyline(latC, lonC, pts) <= MAP_VIEW_RADIUS_M + MAP_CORRIDOR_M) {
-      tiles.push([tx, ty])
-    }
-  }
-  const finalTiles = tiles.length ? tiles.slice(0, MAP_MAX_TILES) : tilesAll.slice(0, MAP_MAX_TILES)
+  const finalTiles = tilesAll.slice(0, MAP_MAX_TILES)
 
   dbg('map tiles ' + finalTiles.length + ' z' + z)
 
-  const minLine = z >= 14 ? 18 : z === 13 ? 28 : 45
+  // 12 m di z14: cukup halus untuk layar 390px tanpa membengkakkan payload.
+  const minLine = z >= 14 ? 12 : z === 13 ? 28 : 45
   const minPoly = z >= 14 ? 28 : z === 13 ? 40 : 55
   const lines = []
   const polys = []
@@ -495,7 +462,11 @@ async function buildMapData(pts, key, anchorLat, anchorLon) {
     trunk: 1,
     primary: 1,
     secondary: 2,
-    tertiary: 2
+    tertiary: 2,
+    // OpenMapTiles menggabungkan residential/living_street/unclassified ke
+    // class "minor". Tanpa ini, jalan kecil di sekitar rider tidak pernah ada.
+    minor: 3,
+    service: 3
   }
   const waterClasses = { river: 10, lake: 10, pond: 10, ocean: 10 }
   const landClasses = {
@@ -514,7 +485,8 @@ async function buildMapData(pts, key, anchorLat, anchorLon) {
       const n = Math.pow(2, z)
       for (let i = 0; i < layer.length; i++) {
         const f = layer.feature(i)
-        const cls = classMap[f.properties.class]
+        const srcClass = f.properties.class
+        const cls = classMap[srcClass]
         if (!cls) continue
         let rings
         try {
@@ -543,9 +515,18 @@ async function buildMapData(pts, key, anchorLat, anchorLon) {
             coords.push([lat, lon])
           }
           if (coords.length < 2) continue
+          // Batas radius per jenis jalan. Jalan besar tetap terlihat saat rider
+          // keluar jalur; jalan lokal hanya di sekitar posisi agar peta ringan.
+          const limit = isPoly
+            ? MAP_DETAIL_RADIUS_M
+            : srcClass === 'service'
+              ? MAP_SERVICE_RADIUS_M
+              : cls === 3
+                ? MAP_LOCAL_RADIUS_M
+                : MAP_DETAIL_RADIUS_M
           let near = false
           for (let k = 0; k < coords.length; k++) {
-            if (distToPolyline(coords[k][0], coords[k][1], pts) <= MAP_CORRIDOR_M) {
+            if (distM(coords[k][0], coords[k][1], anchor[0], anchor[1]) <= limit) {
               near = true
               break
             }
@@ -672,7 +653,13 @@ async function handleMapRequest(ctx, msg) {
   const key = (msg.params && msg.params.key) || mapKeyFor(pts)
   const anchorLat = msg.params && Number(msg.params.lat)
   const anchorLon = msg.params && Number(msg.params.lon)
-  const cached = mapCache[key]
+  // Cache harus ikut posisi anchor. Sebelumnya hanya key rute, jadi permintaan
+  // recenter mengembalikan peta lama yang dipusatkan di posisi lama.
+  const anchorKey = isFiniteLatLon(anchorLat, anchorLon)
+    ? anchorLat.toFixed(3) + ',' + anchorLon.toFixed(3)
+    : 'mid'
+  const cacheKey = key + '@' + anchorKey
+  const cached = mapCache[cacheKey]
   if (cached && Date.now() - cached.ts < MAP_TTL) {
     dbg('map cache ' + cached.data.n + 'f')
     ctx.response({ data: { result: cached.data } })
@@ -681,7 +668,7 @@ async function handleMapRequest(ctx, msg) {
 
   try {
     const data = await buildMapData(pts, key, anchorLat, anchorLon)
-    mapCache[key] = { data, ts: Date.now() }
+    mapCache[cacheKey] = { data, ts: Date.now() }
     const keys = Object.keys(mapCache)
     if (keys.length > 6) {
       keys.sort((a, b) => mapCache[a].ts - mapCache[b].ts)

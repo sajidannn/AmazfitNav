@@ -92,8 +92,10 @@ Bip 6 memakai GPS **single-band**. Untuk fix yang cepat:
 - Mode kompas **HDG / TRK / N** (heading-up, track-up, north-up)
 - Peringatan **RUTE DI BELAKANG** + getar
 - Zoom manual + skala
-- Peta vektor OpenStreetMap (OpenFreeMap / OpenMapTiles) dengan air, taman, dan jalan
-- Cache peta di sisi HP; data peta dikirim sekali per area rute
+- Peta vektor OpenStreetMap (OpenFreeMap / OpenMapTiles) dengan air, taman,
+  jalan besar, dan jalan lokal di sekitar rider — termasuk saat off-route
+- Cache peta per area rider di HP; recenter otomatis tiap 500 m dan jalan
+  lokal digambar hanya saat zoom dekat supaya peta tetap ringan
 
 Permission yang dipakai: `data:user.hd.workout`, `device:os.geolocation`,
 `device:os.compass`, `device:os.local_storage`.
