@@ -11,7 +11,7 @@ const ROUTE_BASE = {
   motor: 'https://routing.openstreetmap.de/routed-car/route/v1/driving'
 }
 const TILE_BASE = 'https://tiles.openfreemap.org/planet/latest'
-const UA = 'BikeNavEXT/1.16.1 (personal Zepp OS project)'
+const UA = 'BikeNavEXT/1.16.2 (personal Zepp OS project)'
 const MAP_TTL = 10 * 60 * 1000
 const MAP_MAX_TILES = 12
 const MAP_VIEW_RADIUS_M = 2000
@@ -436,6 +436,13 @@ function mapKeyFor(pts) {
   ].join(',')
 }
 
+// Peta sekarang hanya bergantung pada posisi rider, bukan bbox rute. Key
+// berbasis anchor membuat rute baru dari area yang sama memakai peta yang
+// sudah ada (tidak fetch ulang / freeze lagi).
+function mapAnchorKey(lat, lon) {
+  return isFiniteLatLon(lat, lon) ? lat.toFixed(3) + ',' + lon.toFixed(3) : 'mid'
+}
+
 async function buildMapData(pts, key, anchorLat, anchorLon) {
   // Anchor adalah posisi rider saat request. Kalau tidak ada, pakai titik tengah rute.
   const anchor = isFiniteLatLon(anchorLat, anchorLon)
@@ -525,11 +532,11 @@ async function buildMapData(pts, key, anchorLat, anchorLon) {
                 ? MAP_LOCAL_RADIUS_M
                 : MAP_DETAIL_RADIUS_M
           let near = false
+          let minD = Infinity
           for (let k = 0; k < coords.length; k++) {
-            if (distM(coords[k][0], coords[k][1], anchor[0], anchor[1]) <= limit) {
-              near = true
-              break
-            }
+            const d = distM(coords[k][0], coords[k][1], anchor[0], anchor[1])
+            if (d < minD) minD = d
+            if (d <= limit) near = true
           }
           if (!near) continue
           const simp = simplifyGeo(coords, isPoly ? minPoly : minLine, isPoly)
@@ -554,7 +561,11 @@ async function buildMapData(pts, key, anchorLat, anchorLon) {
           for (let k = 0; k < simp.length; k++) {
             arr.push(Math.round(simp[k][0] * 1e5), Math.round(simp[k][1] * 1e5))
           }
-          ;(isPoly ? polys : lines).push(deltaEncode(arr))
+          const encoded = deltaEncode(arr)
+          // Simpan jarak minimum ke rider; dipakai saat trim agar jalan lokal
+          // yang paling dekat yang dipertahankan.
+          encoded.d = minD
+          ;(isPoly ? polys : lines).push(encoded)
         }
       }
     }
@@ -592,12 +603,15 @@ async function buildMapData(pts, key, anchorLat, anchorLon) {
   let totalPoints = 0
   for (let i = 0; i < lines.length; i++) totalPoints += lines[i][1]
   for (let i = 0; i < polys.length; i++) totalPoints += polys[i][1]
-  if (totalPoints > 6000) {
-    lines.sort((a, b) => a[0] - b[0])
+  // Batasi payload agar transfer BLE pertama tidak membuat jam freeze.
+  // Urutan prioritas: jalan besar dulu, lalu jalan lokal terdekat ke rider.
+  if (totalPoints > 3800 || lines.length > 360) {
+    lines.sort((a, b) => a[0] - b[0] || (a.d || 0) - (b.d || 0))
     const kept = []
     let used = 0
     for (let i = 0; i < lines.length; i++) {
-      if (used + lines[i][1] > 4500) continue
+      if (kept.length >= 360) break
+      if (used + lines[i][1] > 3200) continue
       kept.push(lines[i])
       used += lines[i][1]
     }
@@ -609,7 +623,7 @@ async function buildMapData(pts, key, anchorLat, anchorLon) {
   // Delta-encoding: koordinat disimpan sebagai delta int dari titik sebelumnya.
   // Titik pertama absolut (×1e5), sisanya delta. Ini memangkas ukuran BLE jauh
   // karena delta antar titik berurutan biasanya kecil (puluhan/ratusan).
-  const data = { v: 2, z, key, l: [], p: [] }
+  const data = { v: 3, z, key, l: [], p: [] }
   for (let i = 0; i < lines.length; i++) {
     const a = lines[i]
     // a = [cls, n, lat0, lon0, dlat1, dlon1, ...]
@@ -653,16 +667,15 @@ async function handleMapRequest(ctx, msg) {
   const key = (msg.params && msg.params.key) || mapKeyFor(pts)
   const anchorLat = msg.params && Number(msg.params.lat)
   const anchorLon = msg.params && Number(msg.params.lon)
-  // Cache harus ikut posisi anchor. Sebelumnya hanya key rute, jadi permintaan
-  // recenter mengembalikan peta lama yang dipusatkan di posisi lama.
-  const anchorKey = isFiniteLatLon(anchorLat, anchorLon)
-    ? anchorLat.toFixed(3) + ',' + anchorLon.toFixed(3)
-    : 'mid'
-  const cacheKey = key + '@' + anchorKey
+  // Cache hanya bergantung pada area rider. Rute berbeda dari titik yang sama
+  // tetap memakai peta yang sama.
+  const anchorKey = mapAnchorKey(anchorLat, anchorLon)
+  const cacheKey = anchorKey === 'mid' ? 'mid@' + key : 'm3@' + anchorKey
   const cached = mapCache[cacheKey]
   if (cached && Date.now() - cached.ts < MAP_TTL) {
     dbg('map cache ' + cached.data.n + 'f')
-    ctx.response({ data: { result: cached.data } })
+    // Key mengikuti permintaan terbaru supaya jam bisa mencocokkan cache.
+    ctx.response({ data: { result: Object.assign({}, cached.data, { key }) } })
     return
   }
 
@@ -808,13 +821,20 @@ function staticMapUrl(a, b, routePts) {
 
   let polyline = ''
   if (routePts && routePts.length >= 2) {
+    // Yandex Static API menolak polyline >100 titik ("Too many polyline
+    // coords"). Rute 10 km bisa punya 300 titik, jadi pratinjau dibatasi 90.
+    const maxPreviewPts = 90
+    const step = Math.max(
+      1,
+      Math.ceil((routePts.length - 1) / (maxPreviewPts - 1))
+    )
     const coords = []
-    const step = Math.max(1, Math.ceil(routePts.length / 120))
     for (let i = 0; i < routePts.length; i += step) {
       coords.push(routePts[i][1].toFixed(6) + ',' + routePts[i][0].toFixed(6))
     }
     const last = routePts[routePts.length - 1]
     const lastText = last[1].toFixed(6) + ',' + last[0].toFixed(6)
+    if (coords.length >= maxPreviewPts) coords.length = maxPreviewPts - 1
     if (coords[coords.length - 1] !== lastText) coords.push(lastText)
     polyline = '&pl=c:f5b942,w:7,' + coords.join(',')
   }
@@ -927,7 +947,7 @@ async function refreshPreview() {
       destQuery: destQ,
       originQuery: originQ,
       originSource: origin ? 'manual' : 'none',
-      v: 3,
+      v: 4,
       updated: Date.now()
     }
 
@@ -1262,7 +1282,7 @@ AppSideService({
         saved = null
       }
       const age = saved && saved.updated ? Date.now() - saved.updated : Infinity
-      if (hasDest && (!saved || saved.v !== 3 || age > 15 * 60 * 1000)) {
+      if (hasDest && (!saved || saved.v !== 4 || age > 15 * 60 * 1000)) {
         setTimeout(refreshPreview, 400)
       }
     } catch (e) {

@@ -98,6 +98,8 @@ let mapFeatureCount = 0
 let mapAnchorLat = null
 let mapAnchorLon = null
 let lastMapAttemptAt = 0
+let mapLocalDrawAt = 0
+let mapLocalTimer = null
 let workoutPaused = false
 let lastDurSample = -1
 let lastDurChangeAt = 0
@@ -559,37 +561,44 @@ function restorePersistedRoute() {
   return true
 }
 
-function restorePersistedMap(routeKey) {
+function restorePersistedMap(route) {
   const raw = loadPersisted(PERSIST_MAP_FILE, 180000)
-  if (!raw || !routeKey) return false
+  if (!raw) return false
   let saved = null
   try {
     saved = JSON.parse(raw)
   } catch (e) {
     return false
   }
-  if (!saved || saved.key !== routeKey || !saved.data) return false
+  if (!saved || !saved.data) return false
+  const hasAnchor =
+    typeof saved.anchorLat === 'number' &&
+    isFinite(saved.anchorLat) &&
+    typeof saved.anchorLon === 'number' &&
+    isFinite(saved.anchorLon)
+  if (!hasAnchor) return false
+  // Peta tersimpan hanya boleh dipakai kalau areanya dekat dengan rute.
+  // Pakai jarak ke titik rute terdekat, bukan hanya awal rute, supaya restore
+  // tetap bekerja saat rider sudah jauh di tengah rute.
+  if (route && route.pts && route.pts.length) {
+    let nearRoute = false
+    for (let i = 0; i < route.pts.length; i++) {
+      const p = route.pts[i]
+      if (haversine(saved.anchorLat, saved.anchorLon, p[0], p[1]) <= 2000) {
+        nearRoute = true
+        break
+      }
+    }
+    if (!nearRoute) return false
+  }
   try {
     prepareMap(saved.data)
   } catch (e) {
     return false
   }
-  mapKey = saved.key
-  if (
-    typeof saved.anchorLat === 'number' &&
-    isFinite(saved.anchorLat) &&
-    typeof saved.anchorLon === 'number' &&
-    isFinite(saved.anchorLon)
-  ) {
-    mapAnchorLat = saved.anchorLat
-    mapAnchorLon = saved.anchorLon
-  } else {
-    // File lama belum menyimpan anchor: tampilkan dulu, lalu minta peta baru
-    // lewat mapKey kosong supaya recenter berikutnya bekerja.
-    mapAnchorLat = null
-    mapAnchorLon = null
-    mapKey = ''
-  }
+  mapAnchorLat = saved.anchorLat
+  mapAnchorLon = saved.anchorLon
+  mapKey = mapKeyForAnchor(saved.anchorLat, saved.anchorLon)
   return true
 }
 
@@ -1348,6 +1357,13 @@ function mapKeyFor(pts) {
   return [minLat.toFixed(3), minLon.toFixed(3), maxLat.toFixed(3), maxLon.toFixed(3)].join(',')
 }
 
+// Key peta berbasis area rider, sama dengan sisi HP. Rute baru dari titik yang
+// sama tidak perlu mengunduh peta lagi.
+function mapKeyForAnchor(lat, lon) {
+  if (!isFinite(lat) || !isFinite(lon)) return ''
+  return lat.toFixed(3) + ',' + lon.toFixed(3)
+}
+
 function parseMapFlat(arr, isPoly) {
   const out = []
   if (!arr || !arr.length) return out
@@ -1414,17 +1430,27 @@ function prepareMap(data) {
   }
   mapFeatureCount = mapLines.length + mapPolys.length
   mapData = data
+  // Frame pertama cukup jalan besar dulu; jalan lokal menyusul sebentar lagi.
+  if (mapLocalTimer) {
+    clearTimeout(mapLocalTimer)
+    mapLocalTimer = null
+  }
+  mapLocalDrawAt = Date.now() + 350
 }
 
 function requestMap(r, silent, force) {
   if (!messageBuilder || mapPending || !r || !r.pts || r.pts.length < 2) return
 
-  const key = mapKeyFor(r.pts)
+  const key =
+    userLat !== null && userLon !== null
+      ? mapKeyForAnchor(userLat, userLon)
+      : mapKeyFor(r.pts)
   if (!force && mapKey === key && mapData) return
 
   mapPending = true
   lastMapAttemptAt = Date.now()
   const token = ++mapToken
+  const ptsRef = r.pts
   dbg('map req')
   if (!silent) setStatus('Memuat peta...', 0)
 
@@ -1460,7 +1486,7 @@ function requestMap(r, silent, force) {
         clearTimeout(mapWatchdog)
         mapWatchdog = null
       }
-      if (!route || mapKeyFor(route.pts) !== key) {
+      if (!route || route.pts !== ptsRef) {
         if (route && res && res.result) requestMap(route)
         return
       }
@@ -1483,10 +1509,15 @@ function requestMap(r, silent, force) {
         mapAnchorLat = reqLat
         mapAnchorLon = reqLon
       }
-      persistMap(data, mapKey)
+      const persistKey = mapKey
       dbg('map ' + mapFeatureCount + 'f')
       if (!silent) setStatus('Peta siap', 2000)
       redraw()
+      // Tulis snapshot setelah render; ini yang bikin buka-ulang berikutnya
+      // langsung mulus tanpa transfer BLE.
+      setTimeout(() => {
+        if (mapData === data) persistMap(data, persistKey)
+      }, 700)
     })
     .catch(() => {
       if (token !== mapToken) return
@@ -1497,7 +1528,7 @@ function requestMap(r, silent, force) {
       }
       dbg('map timeout')
       setStatus('Peta gagal - cek internet HP', 5000)
-      if (route && mapKeyFor(route.pts) !== key) requestMap(route)
+      if (route && route.pts !== ptsRef) requestMap(route)
     })
 }
 
@@ -1549,7 +1580,17 @@ function drawMapBackground(proj) {
 
   // Jalan lokal digambar paling bawah supaya jalan besar tetap menonjol.
   // Saat zoom-out, jalan lokal disembunyikan: peta lebih bersih dan ringan.
-  const order = mapRadius <= 720 ? [3, 2, 1] : [2, 1]
+  // 350 ms pertama setelah map baru dimuat, jalan lokal ditunda agar frame
+  // pertama cepat tampil.
+  const localReady = Date.now() >= mapLocalDrawAt
+  const order = localReady && mapRadius <= 720 ? [3, 2, 1] : [2, 1]
+  if (!localReady && mapData && !mapLocalTimer) {
+    const wait = Math.max(30, mapLocalDrawAt - Date.now())
+    mapLocalTimer = setTimeout(() => {
+      mapLocalTimer = null
+      if (mapData) redraw()
+    }, wait)
+  }
   for (let oi = 0; oi < order.length; oi++) {
     const c = order[oi]
     const list = mapLineClasses[c]
@@ -1971,7 +2012,11 @@ function requestRoute(lat, lon, force, preview) {
       route = r
       routeSource = r.preview ? 'preview' : 'gps'
       route.configKey = r.configKey || ''
-      persistRoute(r)
+      // Simpan setelah frame pertama sempat digambar; JSON stringify rute
+      // jangan menahan render awal.
+      setTimeout(() => {
+        if (route === r) persistRoute(r)
+      }, 900)
       lastBuzzStep = -1
       lastSegIndex = 0
       needGlobalMatch = true
@@ -1990,10 +2035,24 @@ function requestRoute(lat, lon, force, preview) {
       }
 
       mapRadius = 300
-      const newMapKey = mapKeyFor(r.pts)
-      if (newMapKey !== mapKey) clearMap()
+      // Peta hanya bergantung pada area rider. Kalau rute baru dimulai di area
+      // yang sama, pakai peta yang sudah ada supaya tidak fetch ulang.
+      const sameArea =
+        !!mapData &&
+        mapAnchorLat !== null &&
+        mapAnchorLon !== null &&
+        userLat !== null &&
+        userLon !== null &&
+        haversine(mapAnchorLat, mapAnchorLon, userLat, userLon) < 450
+      if (!sameArea) {
+        const newMapKey =
+          userLat !== null && userLon !== null
+            ? mapKeyForAnchor(userLat, userLon)
+            : mapKeyFor(r.pts)
+        if (newMapKey !== mapKey) clearMap()
+      }
       setStatus('')
-      requestMap(r)
+      if (!mapData || !sameArea) requestMap(r)
       setStage('done', r.pts.length + ' pts')
       updateNext()
       redraw()
@@ -2262,8 +2321,7 @@ DataWidget({
     // masih cocok; kalau tidak cocok, alur normal akan menimpa.
     try {
       if (restorePersistedRoute()) {
-        const key = mapKeyFor(route.pts)
-        if (restorePersistedMap(key)) {
+        if (restorePersistedMap(route)) {
           dbg('restored route+map')
           setStatus('Rute dipulihkan', 2000)
         } else {
