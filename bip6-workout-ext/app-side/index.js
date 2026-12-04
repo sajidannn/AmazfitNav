@@ -11,7 +11,7 @@ const ROUTE_BASE = {
   motor: 'https://routing.openstreetmap.de/routed-car/route/v1/driving'
 }
 const TILE_BASE = 'https://tiles.openfreemap.org/planet/latest'
-const UA = 'BikeNavEXT/1.16.2 (personal Zepp OS project)'
+const UA = 'BikeNavEXT/1.17.0 (personal Zepp OS project)'
 const MAP_TTL = 10 * 60 * 1000
 const MAP_MAX_TILES = 12
 const MAP_VIEW_RADIUS_M = 2000
@@ -21,6 +21,7 @@ const MAP_VIEW_RADIUS_M = 2000
 const MAP_DETAIL_RADIUS_M = 1200
 const MAP_LOCAL_RADIUS_M = 800
 const MAP_SERVICE_RADIUS_M = 300
+const MAP_MAX_LABELS = 24
 
 let geocodeCache = new Map()
 let lastNominatimAt = 0
@@ -464,6 +465,7 @@ async function buildMapData(pts, key, anchorLat, anchorLon) {
   const minPoly = z >= 14 ? 28 : z === 13 ? 40 : 55
   const lines = []
   const polys = []
+  const labels = []
   const lineClasses = {
     motorway: 1,
     trunk: 1,
@@ -570,10 +572,76 @@ async function buildMapData(pts, key, anchorLat, anchorLon) {
       }
     }
 
+    // Layer terpisah: transportation_name hanya berisi geometri + nama jalan.
+    // Ambil satu titik tengah per segmen untuk label di jam.
+    function addLabels(tile, tx, ty) {
+      const layer = tile.layers.transportation_name
+      if (!layer) return
+      const n = Math.pow(2, z)
+      for (let i = 0; i < layer.length; i++) {
+        const f = layer.feature(i)
+        const srcClass = f.properties.class
+        const cls = lineClasses[srcClass]
+        if (!cls) continue
+        let text = String(f.properties.name || f.properties.ref || '')
+          .replace(/\s+/g, ' ')
+          .trim()
+        if (!text) continue
+        if (/^Jalan\s+/i.test(text)) text = 'Jl. ' + text.slice(6)
+        if (text.length > 24) text = text.slice(0, 24)
+        let rings
+        try {
+          rings = f.loadGeometry()
+        } catch (e) {
+          continue
+        }
+        let best = null
+        for (let r = 0; r < rings.length; r++) {
+          const ring = rings[r]
+          if (ring.length < 2) continue
+          if (!best || ring.length > best.length) best = ring
+        }
+        if (!best) continue
+        const coords = []
+        for (let k = 0; k < best.length; k++) {
+          const p = best[k]
+          const wx = (tx + p.x / layer.extent) / n
+          const wy = (ty + p.y / layer.extent) / n
+          const lat = (Math.atan(Math.sinh(Math.PI * (1 - 2 * wy))) * 180) / Math.PI
+          const lon = wx * 360 - 180
+          if (
+            lat < bb[0] - 0.01 ||
+            lat > bb[2] + 0.01 ||
+            lon < bb[1] - 0.01 ||
+            lon > bb[3] + 0.01
+          ) {
+            continue
+          }
+          coords.push([lat, lon])
+        }
+        if (coords.length < 2) continue
+        const mid = coords[Math.floor(coords.length / 2)]
+        let minD = Infinity
+        for (let k = 0; k < coords.length; k++) {
+          const d = distM(coords[k][0], coords[k][1], anchor[0], anchor[1])
+          if (d < minD) minD = d
+        }
+        const limit =
+          srcClass === 'service'
+            ? MAP_SERVICE_RADIUS_M
+            : cls === 3
+              ? MAP_LOCAL_RADIUS_M
+              : MAP_DETAIL_RADIUS_M
+        if (minD > limit) continue
+        labels.push({ lat: mid[0], lon: mid[1], text, cls, dist: minD })
+      }
+    }
+
     addLayer('transportation', lineClasses, false)
     addLayer('water', waterClasses, true)
     addLayer('landcover', landClasses, true)
     addLayer('landuse', landClasses, true)
+    addLabels(tile, tx, ty)
   }
 
   let okTiles = 0
@@ -620,10 +688,31 @@ async function buildMapData(pts, key, anchorLat, anchorLon) {
     dbg('map trim ' + lines.length)
   }
 
+  // Pilih label yang tidak bertumpuk. Jalan lokal hanya yang dekat supaya
+  // label tidak muncul untuk jalan yang geometrinya ikut terpotong.
+  labels.sort((a, b) => a.cls - b.cls || a.dist - b.dist)
+  const pickedLabels = []
+  for (let i = 0; i < labels.length; i++) {
+    if (pickedLabels.length >= MAP_MAX_LABELS) break
+    const l = labels[i]
+    if (l.cls === 3 && l.dist > 600) continue
+    let tooClose = false
+    for (let k = 0; k < pickedLabels.length; k++) {
+      const c = pickedLabels[k]
+      const d = haversine([l.lat, l.lon], [c.lat, c.lon])
+      // Nama yang sama diulang tiap 600 m; nama berbeda cukup 110 m.
+      if (c.text === l.text ? d < 600 : d < 110) {
+        tooClose = true
+        break
+      }
+    }
+    if (!tooClose) pickedLabels.push(l)
+  }
+
   // Delta-encoding: koordinat disimpan sebagai delta int dari titik sebelumnya.
   // Titik pertama absolut (×1e5), sisanya delta. Ini memangkas ukuran BLE jauh
   // karena delta antar titik berurutan biasanya kecil (puluhan/ratusan).
-  const data = { v: 3, z, key, l: [], p: [] }
+  const data = { v: 4, z, key, l: [], p: [], labels: [] }
   for (let i = 0; i < lines.length; i++) {
     const a = lines[i]
     // a = [cls, n, lat0, lon0, dlat1, dlon1, ...]
@@ -632,6 +721,15 @@ async function buildMapData(pts, key, anchorLat, anchorLon) {
   for (let i = 0; i < polys.length; i++) {
     const a = polys[i]
     for (let k = 0; k < a.length; k++) data.p.push(a[k])
+  }
+  for (let i = 0; i < pickedLabels.length; i++) {
+    const l = pickedLabels[i]
+    data.labels.push([
+      Math.round(l.lat * 1e5),
+      Math.round(l.lon * 1e5),
+      l.text,
+      l.cls
+    ])
   }
   data.n = lines.length + polys.length
   return data
@@ -670,7 +768,7 @@ async function handleMapRequest(ctx, msg) {
   // Cache hanya bergantung pada area rider. Rute berbeda dari titik yang sama
   // tetap memakai peta yang sama.
   const anchorKey = mapAnchorKey(anchorLat, anchorLon)
-  const cacheKey = anchorKey === 'mid' ? 'mid@' + key : 'm3@' + anchorKey
+  const cacheKey = anchorKey === 'mid' ? 'mid@' + key : 'm4@' + anchorKey
   const cached = mapCache[cacheKey]
   if (cached && Date.now() - cached.ts < MAP_TTL) {
     dbg('map cache ' + cached.data.n + 'f')
@@ -782,7 +880,7 @@ function configKey() {
   )
 }
 
-function staticMapUrl(a, b, routePts) {
+function staticMapUrl(a, b, routePts, pointCap) {
   const points = []
   if (a) points.push(a.lon + ',' + a.lat + ',pm2blm')
   if (b) points.push(b.lon + ',' + b.lat + ',pm2rdm')
@@ -823,7 +921,7 @@ function staticMapUrl(a, b, routePts) {
   if (routePts && routePts.length >= 2) {
     // Yandex Static API menolak polyline >100 titik ("Too many polyline
     // coords"). Rute 10 km bisa punya 300 titik, jadi pratinjau dibatasi 90.
-    const maxPreviewPts = 90
+    const maxPreviewPts = pointCap || 90
     const step = Math.max(
       1,
       Math.ceil((routePts.length - 1) / (maxPreviewPts - 1))
@@ -923,7 +1021,11 @@ async function refreshPreview() {
       }
     }
 
-    const url = staticMapUrl(origin, dest, routePts)
+    let url = staticMapUrl(origin, dest, routePts)
+    // Fallback deterministik: kalau URL tetap kepanjangan (provider menolak),
+    // turunkan jumlah titik; kalau masih gagal, pakai peta marker saja.
+    if (url && url.length > 2400) url = staticMapUrl(origin, dest, routePts, 45)
+    if (!url) url = staticMapUrl(origin, dest, null)
     const previewSteps = Array.isArray(routeSteps)
       ? routeSteps.map((s) => ({
           at: Math.round(s.at || 0),

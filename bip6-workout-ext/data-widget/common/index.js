@@ -93,6 +93,7 @@ let mapWatchdog = null
 let mapToken = 0
 let mapLines = []
 let mapPolys = []
+let mapLabels = []
 let mapLineClasses = { 1: [], 2: [], 3: [] }
 let mapFeatureCount = 0
 let mapAnchorLat = null
@@ -100,6 +101,7 @@ let mapAnchorLon = null
 let lastMapAttemptAt = 0
 let mapLocalDrawAt = 0
 let mapLocalTimer = null
+let mapUpgradeTimer = null
 let workoutPaused = false
 let lastDurSample = -1
 let lastDurChangeAt = 0
@@ -1282,6 +1284,7 @@ function redraw() {
 
     const proj = makeProjector(userLat, userLon, mapRotation)
     drawMapBackground(proj)
+    drawMapLabels(proj)
 
     const routePts = []
     for (let i = 0; i < route.pts.length; i++) {
@@ -1413,6 +1416,7 @@ function clearMap() {
   mapKey = ''
   mapLines = []
   mapPolys = []
+  mapLabels = []
   mapLineClasses = { 1: [], 2: [], 3: [] }
   mapFeatureCount = 0
   mapAnchorLat = null
@@ -1422,6 +1426,20 @@ function clearMap() {
 function prepareMap(data) {
   mapLines = parseMapFlat(data.l, false)
   mapPolys = parseMapFlat(data.p, true)
+  mapLabels = []
+  if (Array.isArray(data.labels)) {
+    for (let i = 0; i < data.labels.length; i++) {
+      const l = data.labels[i]
+      if (!Array.isArray(l) || l.length < 4) continue
+      const lat = l[0] / 100000
+      const lon = l[1] / 100000
+      const text = String(l[2] || '').slice(0, 24)
+      const cls = Number(l[3]) || 2
+      if (isFinite(lat) && isFinite(lon) && text) {
+        mapLabels.push({ lat, lon, text, cls })
+      }
+    }
+  }
   mapLineClasses = { 1: [], 2: [], 3: [] }
   for (let i = 0; i < mapLines.length; i++) {
     const f = mapLines[i]
@@ -1436,6 +1454,18 @@ function prepareMap(data) {
     mapLocalTimer = null
   }
   mapLocalDrawAt = Date.now() + 350
+}
+
+// Peta lama (sebelum label jalan) tetap dipakai agar buka-ulang tidak freeze,
+// lalu di-upgrade diam-diam setelah layar sempat tampil.
+function scheduleMapUpgrade() {
+  if (!route || !mapData || mapData.v >= 4 || mapPending || mapUpgradeTimer) return
+  mapUpgradeTimer = setTimeout(() => {
+    mapUpgradeTimer = null
+    if (route && mapData && mapData.v < 4 && !mapPending) {
+      requestMap(route, true, true)
+    }
+  }, 2500)
 }
 
 function requestMap(r, silent, force) {
@@ -1616,6 +1646,47 @@ function drawMapBackground(proj) {
         canvas.strokePoly({ data_array: arr, color: styles[c].color })
       }
     }
+  }
+}
+
+function drawMapLabels(proj) {
+  if (!canvas || !mapLabels.length || userLat === null || userLon === null) return
+  if (mapRadius > 760) return
+  const textSize = px(10)
+  const padX = px(3)
+  const lineH = px(13)
+  const showLocal = mapRadius <= 520
+  const placed = []
+
+  for (let i = 0; i < mapLabels.length; i++) {
+    const l = mapLabels[i]
+    if (l.cls === 3 && !showLocal) continue
+    const q = projectWith(l.lat, l.lon, proj)
+    if (q[0] < px(8) || q[0] > W - px(58) || q[1] < px(54) || q[1] > px(350)) {
+      continue
+    }
+    const w = l.text.length * textSize * 0.6 + padX * 2
+    const h = lineH
+    const x = q[0] - w / 2
+    const y = q[1] - h / 2
+    let hit = false
+    for (let k = 0; k < placed.length; k++) {
+      const p = placed[k]
+      if (!(x + w < p.x || x > p.x + p.w || y + h < p.y || y > p.y + p.h)) {
+        hit = true
+        break
+      }
+    }
+    if (hit) continue
+    placed.push({ x, y, w, h })
+    canvas.drawRect({ x1: x, y1: y, x2: x + w, y2: y + h, color: 0x0b1220 })
+    canvas.drawText({
+      x: x + padX,
+      y: y + px(1),
+      text: l.text,
+      text_size: textSize,
+      color: l.cls === 1 ? 0xdbe4f0 : l.cls === 2 ? 0xc3cfdd : 0x9fb0c3
+    })
   }
 }
 
@@ -2053,6 +2124,7 @@ function requestRoute(lat, lon, force, preview) {
       }
       setStatus('')
       if (!mapData || !sameArea) requestMap(r)
+      else scheduleMapUpgrade()
       setStage('done', r.pts.length + ' pts')
       updateNext()
       redraw()
@@ -2184,6 +2256,7 @@ function setupMessaging(logger) {
           // Rute hasil restore boleh tampil dulu, tapi peta yang tidak punya
           // anchor (atau belum ada) harus segera diminta ulang.
           if (route && !routePending && (!mapData || !mapKey)) requestMap(route)
+          else if (route && mapData) scheduleMapUpgrade()
         })
         .catch((e) => {
           setStage('side-fail')
@@ -2340,6 +2413,7 @@ DataWidget({
     } catch (e) {
       console.log(TAG, 'restore failed', e && e.message)
     }
+    if (mapData) scheduleMapUpgrade()
     setupMessaging(logger)
 
     console.log(TAG, 'build done')

@@ -93,7 +93,7 @@ Bip 6 memakai GPS **single-band**. Untuk fix yang cepat:
 - Peringatan **RUTE DI BELAKANG** + getar
 - Zoom manual + skala
 - Peta vektor OpenStreetMap (OpenFreeMap / OpenMapTiles) dengan air, taman,
-  jalan besar, dan jalan lokal di sekitar rider — termasuk saat off-route
+  jalan besar, jalan lokal di sekitar rider, dan nama jalan
 - Cache peta per area rider di HP; recenter otomatis tiap 500 m dan jalan
   lokal digambar hanya saat zoom dekat supaya peta tetap ringan
 
@@ -122,7 +122,7 @@ Settings mengirim `v=5` ke picker; tanpa `v` picker tetap memakai format lama.
 - [x] Dynamic reroute
 - [x] Mode heading-up dengan kompas
 - [x] Peta vektor OpenStreetMap
-- [ ] Nama jalan pada peta vektor
+- [x] Nama jalan pada peta vektor
 - [ ] Mode peta HD (opsional)
 
 ## Lisensi
