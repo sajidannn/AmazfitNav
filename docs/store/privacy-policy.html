@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kebijakan Privasi · BikeNav EXT</title>
+<style>
+  body { font-family: -apple-system, system-ui, 'Segoe UI', Roboto, sans-serif; max-width: 720px; margin: 0 auto; padding: 24px 20px 60px; color: #0f172a; line-height: 1.65; }
+  h1 { font-size: 24px; }
+  h2 { font-size: 18px; margin-top: 28px; }
+  .meta { color: #64748b; font-size: 13px; }
+  code { background: #f1f5f9; padding: 1px 6px; border-radius: 6px; font-size: 13px; }
+  table { border-collapse: collapse; width: 100%; font-size: 14px; }
+  th, td { border: 1px solid #e2e8f0; padding: 8px 10px; text-align: left; }
+  th { background: #f8fafc; }
+</style>
+</head>
+<body>
+<h1>Kebijakan Privasi — BikeNav EXT</h1>
+<p class="meta">Terakhir diperbarui: 5 Desember 2026 · Versi aplikasi: 1.17.0 · Pengembang: <!-- NAMA PENGEMBANG --></p>
+
+<h2>1. Ringkasan</h2>
+<p>BikeNav EXT adalah Workout Extension untuk jam Amazfit yang menampilkan navigasi sepeda/motor.
+Aplikasi ini <strong>tidak memiliki server sendiri</strong>, <strong>tidak membuat akun</strong>,
+<strong>tidak menampilkan iklan</strong>, dan <strong>tidak menjual atau membagikan data pribadi
+kepada pihak mana pun untuk tujuan pemasaran</strong>.</p>
+
+<h2>2. Data yang diproses</h2>
+<table>
+  <tr><th>Data</th><th>Tujuan</th><th>Disimpan di mana</th></tr>
+  <tr>
+    <td>Posisi GPS jam (lintang/bujur)</td>
+    <td>Menampilkan posisi di peta, map-matching ke rute, deteksi off-route</td>
+    <td>Hanya di memori jam; snapshot rute/peta terakhir di penyimpanan lokal jam</td>
+  </tr>
+  <tr>
+    <td>Data workout (durasi, kecepatan, jarak)</td>
+    <td>Deteksi pause workout, kecepatan, dan ETA</td>
+    <td>Hanya di memori jam, tidak disimpan permanen oleh aplikasi</td>
+  </tr>
+  <tr>
+    <td>Kompas (arah hadap)</td>
+    <td>Mode tampilan heading-up</td>
+    <td>Hanya di memori jam</td>
+  </tr>
+  <tr>
+    <td>Teks tujuan, titik awal, dan nama rute yang diketik pengguna di Settings</td>
+    <td>Menghitung rute dan pratinjau</td>
+    <td>Settings Storage di HP (milik aplikasi Zepp, terhapus jika aplikasi dihapus)</td>
+  </tr>
+  <tr>
+    <td>Rute favorit (maksimal 4 slot)</td>
+    <td>Memuat ulang rute yang sering dipakai</td>
+    <td>Settings Storage di HP</td>
+  </tr>
+</table>
+
+<h2>3. Layanan pihak ketiga</h2>
+<p>Untuk menghitung rute dan menampilkan peta, aplikasi mengirim data yang diperlukan
+(koordinat, teks pencarian tujuan) ke layanan peta terbuka berikut, langsung dari HP pengguna:</p>
+<table>
+  <tr><th>Layanan</th><th>Fungsi</th><th>Data yang dikirim</th></tr>
+  <tr><td>Nominatim (OpenStreetMap)</td><td>Pencarian nama tempat</td><td>Teks pencarian yang diketik pengguna</td></tr>
+  <tr><td>OSRM demo server (routing.openstreetmap.de)</td><td>Perhitungan rute sepeda/motor</td><td>Koordinat awal dan tujuan</td></tr>
+  <tr><td>OpenFreeMap / OpenMapTiles</td><td>Tile peta vektor</td><td>Koordinat tile peta (tanpa identitas pengguna)</td></tr>
+  <tr><td>Yandex Static Maps</td><td>Gambar pratinjau rute di Settings</td><td>Koordinat rute yang disederhanakan</td></tr>
+  <tr><td>Map Picker (halaman web pendamping, dibuka di browser)</td><td>Memilih tujuan di peta</td><td>Pencarian tempat (Nominatim) dan tile peta (OpenStreetMap)</td></tr>
+</table>
+<p>Masing-masing layanan memiliki kebijakan privasinya sendiri. Aplikasi ini tidak menambahkan
+pengenal pengguna (nama, email, nomor telepon, advertising ID) ke permintaan tersebut.</p>
+
+<h2>4. Penyimpanan lokal</h2>
+<p>Snapshot rute dan peta terakhir disimpan di penyimpanan lokal jam
+(<code>/data</code> aplikasi) agar extension bisa dibuka ulang tanpa mengunduh ulang.
+Data ini terhapus jika aplikasi dihapus dari jam. Tidak ada sinkronisasi ke cloud.</p>
+
+<h2>5. Data anak</h2>
+<p>Aplikasi ini tidak ditujukan untuk anak di bawah umur dan tidak secara sadar mengumpulkan
+data anak.</p>
+
+<h2>6. Keamanan</h2>
+<p>Semua komunikasi jaringan memakai HTTPS. Tidak ada kredensial atau token yang disimpan
+aplikasi.</p>
+
+<h2>7. Hak pengguna</h2>
+<p>Pengguna dapat menghapus seluruh data aplikasi dengan menghapus rute tersimpan
+(tombol "Kosongkan rute" di Settings), menghapus favorit, atau menghapus aplikasi dari jam.</p>
+
+<h2>8. Perubahan kebijakan</h2>
+<p>Perubahan kebijakan akan dipublikasikan di halaman ini beserta tanggal pembaruannya.</p>
+
+<h2>9. Kontak</h2>
+<p>Pertanyaan soal privasi: <!-- EMAIL PENGEMBANG --></p>
+</body>
+</html>
